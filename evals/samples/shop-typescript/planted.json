@@ -1,0 +1,12 @@
+[
+  { "rules": ["layer/forbidden-dependency"], "location": "src/domain/discount.ts" },
+  { "rules": ["layer/misplaced"], "location": "src/infra/order-file.ts#qualifiesForFreeShipping" },
+  { "rules": ["layout/mixed-kinds"], "location": "src/application/checkout/warehouse.ts" },
+  { "rules": ["naming/misleading"], "location": "src/infra/order-file.ts#getOrder" },
+  { "rules": ["naming/misleading"], "location": "src/application/checkout/warehouse.ts#nearestWarehouse" },
+  { "rules": ["naming/avoided-term", "naming/synonym"], "location": "src/application/checkout/index.ts#startPurchase" },
+  { "rules": ["reinvention/available"], "location": "src/infra/compare.ts#deepEqual" },
+  { "rules": ["reinvention/internal"], "location": "src/infra/receipt-mail.ts#formatMoney" },
+  { "rules": ["depth/pass-through", "depth/shallow"], "location": "src/application/order-access.ts" },
+  { "rules": ["concepts/too-many"], "location": "src/infra/" }
+]

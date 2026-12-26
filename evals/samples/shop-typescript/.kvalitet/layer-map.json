@@ -1,0 +1,8 @@
+{
+  "reviewed": true,
+  "layers": {
+    "domain": { "path": "src/domain", "mayUse": [], "externalPackages": false },
+    "application": { "path": "src/application", "mayUse": ["domain", "infra"] },
+    "infra": { "path": "src/infra", "mayUse": [{ "layer": "domain", "only": "types" }] }
+  }
+}

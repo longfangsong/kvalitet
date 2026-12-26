@@ -1,0 +1,41 @@
+{
+  "name": "kvalitet",
+  "version": "0.1.0",
+  "description": "标记 Rust 与 TypeScript 代码库中很可能有问题的部分，交给下游 coding agent 修复",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "kvalitet": "./dist/cli/main.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "check": "tsc --noEmit",
+    "test": "node --test \"src/**/*.test.ts\"",
+    "eval:broken": "node evals/recall.ts",
+    "eval:stability": "node evals/stability.ts",
+    "prepublishOnly": "npm run check && npm test && npm run build"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "^2.17.0",
+    "@scip-code/scip": "^0.10.0",
+    "@sourcegraph/scip-typescript": "^0.6.2",
+    "jscpd": "^5.4.4",
+    "p-limit": "^7.3.3",
+    "typescript": "~6.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5"
+  }
+}

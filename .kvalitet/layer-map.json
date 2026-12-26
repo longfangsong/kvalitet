@@ -1,0 +1,12 @@
+{
+  "reviewed": false,
+  "layers": {
+    "domain": { "path": "src/domain", "mayUse": [], "externalPackages": false },
+    "application": { "path": "src/application", "mayUse": ["domain", "infra"], "externalPackages": true },
+    "infra": { "path": "src/infra", "mayUse": [{ "layer": "domain", "only": "types" }], "externalPackages": true }
+  },
+  "exceptions": [
+    { "from": "src/domain/fingerprint.ts", "to": "external", "reason": "只用 Node 的哈希函数，没有 I/O" },
+    { "from": "src/infra/files/formats.ts", "to": "domain", "reason": "校验文件里的规则编号要用 RULE_IDS" }
+  ]
+}

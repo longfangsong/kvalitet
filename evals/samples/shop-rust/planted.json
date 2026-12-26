@@ -1,0 +1,6 @@
+[
+  { "rules": ["layer/forbidden-dependency"], "location": "src/domain/order.rs" },
+  { "rules": ["naming/misleading"], "location": "src/domain/order.rs#Order.is_valid" },
+  { "rules": ["reinvention/available"], "location": "src/infra/text.rs#strip_blanks" },
+  { "rules": ["depth/speculative-interface"], "location": "src/infra/order_file.rs#OrderSource" }
+]
