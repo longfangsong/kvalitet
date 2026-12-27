@@ -44,6 +44,24 @@ test("a candidate becomes a finding only by vote, and only for a rule and place 
   assert.ok(!questions.some(({ question }) => question.includes("made-up")));
 });
 
+test("a problem seen from a directory belongs to the symbol inside that has it", async () => {
+  const suspect = nominated("depth/shallow", "src/infra/clock.ts#now");
+  pi.reply([
+    { when: ["## 目录 src/infra/", "depth/shallow", "## 任务\n对照"], answer: suspect },
+    { when: ["## 目录 src/", "depth/shallow", "## 任务\n对照"], answer: suspect },
+    { when: ["## 目录 src/application/", "depth/shallow", "## 任务\n对照"], answer: nominated("depth/shallow", "src/infra/compare.ts") },
+    { when: ["位置：src/infra/compare.ts"], answer: vote(true) },
+    { when: ["位置：src/infra/clock.ts#now"], answer: vote(true) },
+  ]);
+  const report = await takeInventory(
+    inputFor(root, { disabledTopics: ["layer", "naming", "reinvention", "layout", "concepts"] }),
+  );
+  assert.deepEqual(rulesIn(report), ["depth/shallow src/infra/clock.ts#now"]);
+  const asked = pi.questions().map(({ question }) => question);
+  assert.ok(asked.some((question) => question.includes("## 目录 src/infra/") && question.includes("## 任务\n对照")));
+  assert.equal(asked.filter((question) => question.includes("位置：src/infra/clock.ts#now")).length, 5);
+});
+
 test("a layer map nobody reviewed is not acted on, and a disabled topic is not looked at", async () => {
   pi.reply([]);
   const input = inputFor(root);

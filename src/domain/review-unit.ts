@@ -2,12 +2,18 @@ import { directoriesOf, isEntryFile, linesOf, overlaps, type Codebase, type Code
 import { layerOf, type LayerMap } from "./layer-map.ts";
 import type { Topic } from "./rule.ts";
 
-/** One stretch of code looked at for one topic, and the only places a candidate from it may point to. */
+/** One stretch of code looked at for one topic, and the places a candidate from it may point to. */
 export type ReviewUnit = {
   topic: Topic;
   scope: "file" | "directory" | "symbol" | "directory-names";
   location: Location;
+  /** What is judged here. */
   places: Location[];
+  /**
+   * Judged in units of their own, but in sight here. A candidate may point to them, so that a
+   * problem seen from several units gets one identity.
+   */
+  inside?: Location[];
 };
 
 /** Lines that a change added or edited, by file. */
@@ -40,7 +46,7 @@ export function reviewUnits(codebase: Codebase, map: LayerMap | undefined, chang
         ...(symbols.filter(({ test }) => !test).length >= MANY_SYMBOLS ? [{ ...unit("concepts"), places: [file.path] }] : []),
       ];
     }),
-    ...directoryUnits(codebase),
+    ...directoryUnits(codebase, named),
     ...named.filter((symbol) => isWorthReplacing(symbol) && !isTestCase(symbol, codebase)).map(
       (symbol): ReviewUnit => ({
         topic: "reinvention",
@@ -53,15 +59,21 @@ export function reviewUnits(codebase: Codebase, map: LayerMap | undefined, chang
   return changed === undefined ? units : units.filter((unit) => isTouched(unit, codebase, changed));
 }
 
-function directoryUnits(codebase: Codebase): ReviewUnit[] {
+function directoryUnits(codebase: Codebase, named: readonly CodeSymbol[]): ReviewUnit[] {
   const directories = [...directoriesOf(codebase.files)];
   if (directories.length === 0) return [];
+  const insideOf = (directory: Location, isIncluded: (item: { test: boolean }) => boolean): Location[] =>
+    [
+      ...codebase.files.filter(isIncluded).map(({ path }) => path),
+      ...named.filter(isIncluded).map(({ location }) => location),
+    ].filter((location) => directory === "./" || location.startsWith(directory));
   return [
     {
       topic: "naming",
       scope: "directory-names",
       location: "./",
       places: directories.map(([directory]) => directory).filter((directory) => directory !== "./"),
+      inside: insideOf("./", () => true),
     },
     ...directories.flatMap(([directory, children]): ReviewUnit[] => {
       const parts = children.filter((child) => !isEntryFile(child));
@@ -74,7 +86,7 @@ function directoryUnits(codebase: Codebase): ReviewUnit[] {
       });
       return [
         unit("layout", [directory, ...children]),
-        ...(directory === "./" ? [] : [unit("depth", [directory])]),
+        ...(directory === "./" ? [] : [{ ...unit("depth", [directory]), inside: insideOf(directory, ({ test }) => !test) }]),
         ...(parts.length >= MANY_CHILDREN ? [unit("concepts", [directory])] : []),
       ];
     }),
