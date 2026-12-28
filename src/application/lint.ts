@@ -4,7 +4,7 @@ import type { Change } from "../domain/change.ts";
 import { isDirectory, overlaps, type Codebase, type Document, type Location } from "../domain/codebase.ts";
 import { DEFAULT_NOMINATE_VOTE, type ConfirmationSpec } from "../domain/confirmation.ts";
 import { isExempt, type Exemption } from "../domain/exemption.ts";
-import type { Finding } from "../domain/finding.ts";
+import { mergeFindings, type Finding } from "../domain/finding.ts";
 import { digest, fingerprintOf } from "../domain/fingerprint.ts";
 import { compareWithPrevious, openFindings, type Gap, type Report } from "../domain/report.ts";
 import type { RuleId, RuleMeta } from "../domain/rule.ts";
@@ -16,6 +16,7 @@ import type { Config, RuleConfig } from "../infra/files/config.ts";
 import { RULES } from "../rules/registry.ts";
 import type { CheckCandidate, CheckContext, RuleModule, Target } from "../rules/types.ts";
 import { confirm } from "./confirm.ts";
+import { groupByRootCause } from "./group.ts";
 import { inputDigest } from "./inputs.ts";
 import { Reviewer } from "./llm/reviewer.ts";
 import { readCodebase } from "./read-codebase.ts";
@@ -98,7 +99,13 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
   let totalTargets = 0;
   let doneTargets = 0;
 
-  const active: { module: RuleModule; ruleConfig: RuleConfig; options: unknown; confirmation?: ConfirmationSpec }[] = [];
+  const active: {
+    module: RuleModule;
+    ruleConfig: RuleConfig;
+    options: unknown;
+    model: string;
+    confirmation?: ConfirmationSpec;
+  }[] = [];
   for (const module of modules) {
     const ruleConfig = config.rules[module.meta.id] ?? { enabled: true };
     if (!ruleConfig.enabled) {
@@ -114,11 +121,16 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
         continue;
       }
     }
+    const model = ruleConfig.model ?? globalModel;
+    if (module.check.kind === "llm" && model === "") {
+      gaps.push({ rule: module.meta.id, scope: "./", reason: "没有指定模型，需要判断的 Rule 没有查" });
+      continue;
+    }
     const confirmation =
       module.check.kind === "llm"
         ? (ruleConfig.confirmation ?? module.check.confirmation ?? DEFAULT_NOMINATE_VOTE)
         : undefined;
-    active.push({ module, ruleConfig, options, ...(confirmation === undefined ? {} : { confirmation }) });
+    active.push({ module, ruleConfig, options, model, ...(confirmation === undefined ? {} : { confirmation }) });
   }
 
   const planned = active.flatMap(({ module }) =>
@@ -135,7 +147,7 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
     if (entry === undefined) continue;
     const { meta, check, fingerprint: moduleFingerprint } = module;
     const ruleConfig = entry.ruleConfig;
-    const model = ruleConfig.model ?? globalModel;
+    const model = entry.model;
     const thinking = globalThinking;
     const key = digest(
       JSON.stringify({
@@ -175,29 +187,25 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
         gaps.push({ rule: meta.id, scope: target.location, reason: (error as Error).message, mayRetry: true });
       }
     } else {
-      if (model === "") {
-        gaps.push({ rule: meta.id, scope: target.location, reason: "没有指定模型，需要判断的 Rule 没有查" });
-      } else {
-        const baseQuestion = check.prompt(target, ctx);
-        const result = await confirm(
-          entry.confirmation ?? DEFAULT_NOMINATE_VOTE,
-          reviewerFor(model, thinking),
-          baseQuestion,
-          target,
-          meta,
-          input.change !== undefined,
-        );
-        if (result.failure !== undefined) {
-          gaps.push({ rule: meta.id, scope: target.location, reason: result.failure, mayRetry: true });
-        }
-        const produced = result.accepted.flatMap(({ candidate, confirmation }) =>
-          toFinding(candidate, meta, target, input.codebase, confirmation, gaps),
-        );
-        findings.push(...produced);
-        if (result.failure === undefined) {
-          cache.set(key, produced);
-          checked.push({ rule: meta.id, scope: target.location });
-        }
+      const baseQuestion = check.prompt(target, ctx);
+      const result = await confirm(
+        entry.confirmation ?? DEFAULT_NOMINATE_VOTE,
+        reviewerFor(model, thinking),
+        baseQuestion,
+        target,
+        meta,
+        input.change !== undefined,
+      );
+      if (result.failure !== undefined) {
+        gaps.push({ rule: meta.id, scope: target.location, reason: result.failure, mayRetry: true });
+      }
+      const produced = result.accepted.flatMap(({ candidate, confirmation }) =>
+        toFinding(candidate, meta, target, input.codebase, confirmation, gaps),
+      );
+      findings.push(...produced);
+      if (result.failure === undefined) {
+        cache.set(key, produced);
+        checked.push({ rule: meta.id, scope: target.location });
       }
     }
     doneTargets += 1;
@@ -205,7 +213,7 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
   }
 
   const exemptions = input.exemptions ?? [];
-  const kept = findings.filter((finding) => {
+  const kept = mergeFindings(findings).filter((finding) => {
     const exempt = isExempt(exemptions, finding, finding.fingerprint);
     if (exempt) exemptedCandidates.push(finding);
     return !exempt;
@@ -228,6 +236,16 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
       (a.location < b.location ? -1 : a.location > b.location ? 1 : 0),
   );
 
+  const groupingModel = globalModel !== "" ? globalModel : (active.find((entry) => entry.model !== "")?.model ?? "");
+  let rootCauses: Report["rootCauses"] = [];
+  if (groupingModel !== "" && sorted.length >= 2) {
+    try {
+      rootCauses = await groupByRootCause(reviewerFor(groupingModel, globalThinking), sorted);
+    } catch (error) {
+      notices.push(`没能按根因分组：${(error as Error).message}`);
+    }
+  }
+
   return {
     version: 1,
     kind: input.change === undefined ? "full" : "change",
@@ -238,7 +256,7 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
     findings: sorted,
     gone: comparison.gone,
     unchecked: comparison.unchecked,
-    rootCauses: [],
+    rootCauses,
     exempted: exemptedCandidates.length,
     gaps,
     notices,

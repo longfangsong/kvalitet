@@ -7,8 +7,10 @@ import { lint } from "../application/lint.ts";
 import { renderReport } from "../application/render-report.ts";
 import { digest } from "../domain/fingerprint.ts";
 import { readConfig, type Config } from "../infra/files/config.ts";
+import { readLabels, writeLabels } from "../infra/files/formats.ts";
 import { readExemptions, readReport, writeReport } from "../infra/files/formats.ts";
 import { RULES } from "../rules/registry.ts";
+import { label } from "./label.ts";
 
 /** The command-line host. It decides where data lives; the library does not. */
 
@@ -23,8 +25,7 @@ switch (command) {
     rules();
     break;
   case "label":
-    console.error("label 尚未实现");
-    process.exitCode = 1;
+    await runLabel();
     break;
   case "help":
   case "--help":
@@ -41,7 +42,7 @@ async function check(argv: readonly string[]): Promise<void> {
   const root = process.cwd();
   const config = readConfig(path.join(root, ".kvalitet", "config.json"));
   const exemptions = readExemptions(path.join(root, ".kvalitet", "exemptions.json"));
-  const stateDir = path.join(homedir(), ".local", "state", "kvalitet", digest(path.resolve(root)));
+  const stateDir = stateDirOf(root);
   const workDir = path.join(stateDir, "work");
   if (options.fresh) rmSync(workDir, { recursive: true, force: true });
   mkdirSync(workDir, { recursive: true });
@@ -100,6 +101,24 @@ function parseCheckArgs(argv: readonly string[]): {
     }
   }
   return result;
+}
+
+async function runLabel(): Promise<void> {
+  const root = process.cwd();
+  const stateDir = stateDirOf(root);
+  const report = readReport(path.join(stateDir, "reports", "latest.json"));
+  if (report === undefined) {
+    console.error("还没有报告，请先运行 kvalitet check");
+    process.exitCode = 1;
+    return;
+  }
+  const file = path.join(stateDir, "labels.json");
+  const labels = readLabels(file);
+  await label(report, labels, (next) => writeLabels(file, next));
+}
+
+function stateDirOf(root: string): string {
+  return path.join(homedir(), ".local", "state", "kvalitet", digest(path.resolve(root)));
 }
 
 function rules(): void {

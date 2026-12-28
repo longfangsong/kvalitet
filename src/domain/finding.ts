@@ -44,3 +44,14 @@ export function mergeCandidates<T extends Candidate>(candidates: readonly T[]): 
   }
   return [...merged.values()];
 }
+
+/** One finding per identity, keeping the first wording and every line. */
+export function mergeFindings<T extends Finding>(findings: readonly T[]): T[] {
+  const merged = new Map<string, T>();
+  for (const finding of findings) {
+    const same = merged.get(identityOf(finding));
+    const lines = [...new Set([...(same?.lines ?? []), ...finding.lines])].sort((a, b) => a - b);
+    merged.set(identityOf(finding), { ...(same ?? finding), lines });
+  }
+  return [...merged.values()];
+}

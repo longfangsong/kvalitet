@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import type { Label } from "../../domain/evaluation.ts";
 import type { Exemption } from "../../domain/exemption.ts";
 import type { Report } from "../../domain/report.ts";
 
@@ -59,6 +60,26 @@ const ExemptionsFile = z.array(
     fingerprint: z.string(),
   }),
 );
+
+const LabelsFile = z.array(
+  z.object({
+    rule: z.string(),
+    location: z.string(),
+    target: z.string().optional(),
+    fingerprint: z.string(),
+    commit: z.string(),
+    agreed: z.boolean(),
+    reason: z.string().optional(),
+  }),
+);
+
+export function readLabels(file: string): Label[] {
+  return read(file, LabelsFile) ?? [];
+}
+
+export function writeLabels(file: string, labels: readonly Label[]): void {
+  write(file, labels);
+}
 
 export function readExemptions(file: string): Exemption[] {
   return read(file, ExemptionsFile) ?? [];
