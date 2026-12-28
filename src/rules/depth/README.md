@@ -4,4 +4,6 @@
 
 本类规则：
 
-（待补）
+- `depth/shallow`：接口几乎和实现一样复杂。
+- `depth/pass-through`：Module 只是把调用转给另一个 Module。
+- `depth/speculative-interface`：抽象接口只有一个实现。

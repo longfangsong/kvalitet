@@ -148,6 +148,7 @@ export type Check<Options = unknown> =
 - 每次 LLM 审阅都从全新上下文开始；默认提名 4 次、3 票中至少 2 票赞成，按标注结果调整。
 - 变更模式下，基准提交的代码会导出到只读目录，LLM 审阅者默认可以用工具查看旧实现。
 - 模型连续失败 8 次后停止调用，其余范围记为 Gap；已完成的审阅保留。
+- 推荐新依赖时，到 crates.io 或 npm 确认包存在且最近两年内有发布；核实不了就记为 Gap 或丢弃该候选。
 
 ## 配置与数据位置
 
@@ -199,6 +200,7 @@ export type Check<Options = unknown> =
 
 ## 目前状态与暂缓
 
-- 首版骨架尚未实现。
-- Layer map 和机械依赖方向检查暂缓；分层规则由 LLM 依据仓库文档判断。
-- 规则本身尚未写入 `src/rules/`，先实现 engine、配置、缓存、确认与报告，再逐条补 Rule。
+- 引擎、配置、缓存、确认、报告和 CLI 已实现。
+- 18 条 Rule 已写入 `src/rules/`；`layer/forbidden-dependency` 随 Layer map 和机械依赖方向检查一起暂缓。
+- 每条由 LLM 判断的 Rule 在 `evals/samples/` 里的写坏样本与 `planted.json` 尚未补齐。
+- 已用小型样例仓库做过真实模型冒烟测试。

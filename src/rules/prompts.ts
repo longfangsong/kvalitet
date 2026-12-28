@@ -1,0 +1,34 @@
+import { backgroundDocuments, numbered } from "../application/evidence.ts";
+import { fileOf, isDirectory, parentOf, type Location } from "../domain/codebase.ts";
+import type { CheckContext } from "./types.ts";
+
+export function ruleAndBackground(ctx: CheckContext, options: { glossary?: boolean } = {}): string {
+  return [
+    `## 规则\n\`${ctx.rule.id}\`：${ctx.rule.meaning}`,
+    backgroundDocuments(ctx.codebase, options),
+  ].join("\n\n");
+}
+
+/** What the place looked like before the change, when this is a change-scoped run. */
+export function beforeChange(ctx: CheckContext, location: Location): string {
+  const change = ctx.change;
+  if (change === undefined) return "";
+  if (isDirectory(location)) {
+    const isChild = (path: string): boolean => parentOf(path) === location || path.startsWith(location) || location === "./";
+    const added = change.added.filter(isChild);
+    const removed = change.removed.filter(isChild);
+    return `## 本次变更\n新增：${added.join("、") || "无"}\n删除：${removed.join("、") || "无"}`;
+  }
+  const file = fileOf(location);
+  const earlier = change.before.get(file);
+  const changed = [...(change.lines.get(file) ?? [])];
+  return [
+    "## 本次变更",
+    `改动的行：${changed.join(", ") || "只有删除"}`,
+    earlier === undefined ? "这是新文件。" : `变更前的 ${file}：\n${numbered(earlier, 1)}`,
+  ].join("\n\n");
+}
+
+export function withChange(ctx: CheckContext, location: Location, parts: readonly string[]): string {
+  return [ruleAndBackground(ctx), ...(ctx.change === undefined ? [] : [beforeChange(ctx, location)]), ...parts].join("\n\n");
+}

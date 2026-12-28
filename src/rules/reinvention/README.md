@@ -4,4 +4,6 @@
 
 本类规则：
 
-（待补）
+- `reinvention/internal`：仓库内其他位置已经实现了同一件事。
+- `reinvention/available`：标准库或已有依赖已经提供了同样的功能。
+- `reinvention/new-dependency`：有成熟的开源库可以代替。

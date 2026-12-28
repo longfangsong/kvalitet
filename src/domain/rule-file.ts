@@ -20,7 +20,6 @@ export function parseRuleFile(text: string, category: Category): RuleMeta {
 
   const id = required(fields, "id");
   if (!/^[a-z][a-z0-9-]*\/[a-z][a-z0-9-]*$/.test(id)) throw new Error(`rule.md 的 id 不合法：${id}`);
-  if (!id.startsWith(`${category}/`)) throw new Error(`rule.md 的 id ${id} 不属于 ${category} 类别`);
 
   const severity = severityOf(required(fields, "severity"));
   const meaning = lines.slice(end + 1).join("\n").trim();

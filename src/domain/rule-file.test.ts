@@ -22,8 +22,8 @@ test("parses frontmatter and body", () => {
   });
 });
 
-test("rejects a Rule id from another category", () => {
-  assert.throws(() => parseRuleFile(valid, "depth"), /不属于 depth/);
+test("accepts a Rule id whose prefix differs from its category directory", () => {
+  assert.equal(parseRuleFile(valid, "depth").category, "depth");
 });
 
 test("rejects an unknown severity", () => {

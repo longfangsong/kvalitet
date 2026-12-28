@@ -16,6 +16,7 @@ import type { Config, RuleConfig } from "../infra/files/config.ts";
 import { RULES } from "../rules/registry.ts";
 import type { CheckCandidate, CheckContext, RuleModule, Target } from "../rules/types.ts";
 import { confirm } from "./confirm.ts";
+import { isPackageConfirmed } from "./confirm-package.ts";
 import { groupByRootCause } from "./group.ts";
 import { inputDigest } from "./inputs.ts";
 import { Reviewer } from "./llm/reviewer.ts";
@@ -234,8 +235,26 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
     input.onProgress?.({ stage: "checking", done: doneTargets, total: totalTargets });
   }
 
+  const confirmed: Finding[] = [];
+  for (const finding of findings) {
+    if (finding.rule === "reinvention/new-dependency") {
+      try {
+        if (!(await isPackageConfirmed(finding))) continue;
+      } catch (error) {
+        gaps.push({
+          rule: finding.rule,
+          scope: finding.location,
+          reason: `无法核实推荐的包 ${finding.package?.name ?? ""}：${(error as Error).message}`,
+          mayRetry: true,
+        });
+        continue;
+      }
+    }
+    confirmed.push(finding);
+  }
+
   const exemptions = input.exemptions ?? [];
-  const kept = mergeFindings(findings).filter((finding) => {
+  const kept = mergeFindings(confirmed).filter((finding) => {
     const exempt = isExempt(exemptions, finding, finding.fingerprint);
     if (exempt) exemptedCandidates.push(finding);
     return !exempt;
