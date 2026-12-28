@@ -1,3 +1,5 @@
+import { mkdirSync, rmSync } from "node:fs";
+import path from "node:path";
 import { readFiles } from "./files/source-tree.ts";
 import { runProcess } from "./process.ts";
 
@@ -75,4 +77,17 @@ export async function differenceFrom(root: string, base: string): Promise<Differ
 
 export function textAt(root: string, commit: string, path: string): Promise<string> {
   return git(root, "show", `${commit}:./${path}`);
+}
+
+/** Exports the tree at `commit` into `directory`, without touching the working tree or index. */
+export async function exportAt(root: string, commit: string, directory: string): Promise<void> {
+  rmSync(directory, { recursive: true, force: true });
+  mkdirSync(directory, { recursive: true });
+  const archive = `${directory}.tar`;
+  try {
+    await git(root, "archive", "--format=tar", "-o", path.resolve(archive), commit);
+    await runProcess("tar", ["-xf", archive, "-C", directory], { timeoutMs: 60_000 });
+  } finally {
+    rmSync(archive, { force: true });
+  }
 }

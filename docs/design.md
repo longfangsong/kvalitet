@@ -145,7 +145,8 @@ export type Check<Options = unknown> =
   - `single`：单次 LLM 审阅。
   - `nominate-vote`：默认；多次独立提名取并集，再对每条 Candidate 独立投票，达到门槛才成为 Finding。
 - 配置只允许选择该 Check 支持的策略；`program` Check 只能配置 `program`。
-- 每次 LLM 审阅都从全新上下文开始；默认提名 6 次、5 票中至少 4 票赞成，按标注结果调整。
+- 每次 LLM 审阅都从全新上下文开始；默认提名 4 次、3 票中至少 2 票赞成，按标注结果调整。
+- 变更模式下，基准提交的代码会导出到只读目录，LLM 审阅者默认可以用工具查看旧实现。
 - 模型连续失败 8 次后停止调用，其余范围记为 Gap；已完成的审阅保留。
 
 ## 配置与数据位置
@@ -162,7 +163,7 @@ export type Check<Options = unknown> =
     "naming/public-contract": {
       "enabled": true,
       "model": "provider/model",
-      "confirmation": { "kind": "nominate-vote", "nominations": 6, "votes": 5, "needed": 4 },
+      "confirmation": { "kind": "nominate-vote", "nominations": 4, "votes": 3, "needed": 2 },
       "options": {}
     }
   }

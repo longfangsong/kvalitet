@@ -126,7 +126,7 @@ test("change scope only checks touched files and compares with the previous repo
   assert.equal(second.kind, "change");
   assert.deepEqual(second.findings.map(({ location }) => location), ["src/a.ts"]);
   assert.equal(second.findings[0]?.status, "still");
-  assert.equal(calls.count, 2);
+  assert.equal(calls.count, 3);
 });
 
 test("reports disabled rules and unknown configured rules", async () => {

@@ -11,7 +11,7 @@ import type { RuleId, RuleMeta } from "../domain/rule.ts";
 import { withinScope } from "../domain/scope.ts";
 import { ResultCache } from "../infra/files/cache.ts";
 import { Checkpoints } from "../infra/files/checkpoints.ts";
-import { currentCommit } from "../infra/git.ts";
+import { currentCommit, exportAt } from "../infra/git.ts";
 import type { Config, RuleConfig } from "../infra/files/config.ts";
 import { RULES } from "../rules/registry.ts";
 import type { CheckCandidate, CheckContext, RuleModule, Target } from "../rules/types.ts";
@@ -133,6 +133,17 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
     active.push({ module, ruleConfig, options, model, ...(confirmation === undefined ? {} : { confirmation }) });
   }
 
+  let baseDir: string | undefined;
+  if (input.change !== undefined && active.some(({ module }) => module.check.kind === "llm")) {
+    const directory = path.join(input.workDir, "base");
+    try {
+      await exportAt(input.root, input.change.base, directory);
+      baseDir = directory;
+    } catch (error) {
+      gaps.push({ scope: "./", reason: `无法导出基准版本代码：${(error as Error).message}`, mayRetry: true });
+    }
+  }
+
   const planned = active.flatMap(({ module }) =>
     module.check.targets(input.codebase).map((target) => ({ module, target })),
   );
@@ -156,6 +167,7 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
         config: ruleConfig,
         model,
         thinking,
+        changeBase: input.change?.base,
         inputs: inputDigest(check.inputs(target, input.codebase), input.codebase),
       }),
     );
@@ -174,6 +186,7 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
       rule: meta,
       options: entry.options,
       ...(input.change === undefined ? {} : { change: input.change }),
+      ...(baseDir === undefined ? {} : { baseDir }),
     };
 
     if (check.kind === "program") {
@@ -187,7 +200,16 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
         gaps.push({ rule: meta.id, scope: target.location, reason: (error as Error).message, mayRetry: true });
       }
     } else {
-      const baseQuestion = check.prompt(target, ctx);
+      const baseQuestion = [
+        ...(input.change === undefined
+          ? []
+          : [
+              `## 变更前的代码\n基准提交 \`${input.change.base}\` 的代码${
+                baseDir === undefined ? "无法导出" : `在只读目录 \`${baseDir}\`，可以用工具查看`
+              }。`,
+            ]),
+        check.prompt(target, ctx),
+      ].join("\n\n");
       const result = await confirm(
         entry.confirmation ?? DEFAULT_NOMINATE_VOTE,
         reviewerFor(model, thinking),

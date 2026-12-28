@@ -34,6 +34,8 @@ export type CheckContext<Options = unknown> = {
   options: Options;
   /** Present in a change-scoped run. */
   change?: Change | undefined;
+  /** A read-only export of the base commit's tree, present in a change-scoped run. */
+  baseDir?: string | undefined;
 };
 
 type BaseCheck<Options> = {

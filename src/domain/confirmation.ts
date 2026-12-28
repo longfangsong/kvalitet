@@ -1,8 +1,8 @@
 import type { Votes } from "./finding.ts";
 
-export const DEFAULT_NOMINATIONS = 6;
-export const DEFAULT_VOTES = 5;
-export const DEFAULT_VOTES_NEEDED = 4;
+export const DEFAULT_NOMINATIONS = 4;
+export const DEFAULT_VOTES = 3;
+export const DEFAULT_VOTES_NEEDED = 2;
 
 /** How a Rule decides whether a Candidate becomes a Finding. */
 export type ConfirmationSpec =
