@@ -19,7 +19,7 @@
     "dist"
   ],
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && node scripts/copy-rules.mjs",
     "check": "tsc --noEmit",
     "test": "node --test \"src/**/*.test.ts\"",
     "prepublishOnly": "npm run check && npm test && npm run build"
