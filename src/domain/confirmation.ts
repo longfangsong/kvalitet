@@ -1,12 +1,13 @@
-/** How a Rule decides whether a Candidate becomes a Finding. */
-
-export type ConfirmationSpec =
-  | { kind: "single" }
-  | { kind: "nominate-vote"; nominations: number; votes: number; needed: number };
+import type { Votes } from "./finding.ts";
 
 export const DEFAULT_NOMINATIONS = 6;
 export const DEFAULT_VOTES = 5;
 export const DEFAULT_VOTES_NEEDED = 4;
+
+/** How a Rule decides whether a Candidate becomes a Finding. */
+export type ConfirmationSpec =
+  | { kind: "single" }
+  | { kind: "nominate-vote"; nominations: number; votes: number; needed: number };
 
 export const DEFAULT_NOMINATE_VOTE: ConfirmationSpec = {
   kind: "nominate-vote",
@@ -14,3 +15,16 @@ export const DEFAULT_NOMINATE_VOTE: ConfirmationSpec = {
   votes: DEFAULT_VOTES,
   needed: DEFAULT_VOTES_NEEDED,
 };
+
+export type Verdict = "accepted" | "rejected" | "undecided";
+
+/** Decided as soon as no outstanding vote could change it; a vote that failed counts for neither side. */
+export function verdictOn(votes: readonly boolean[], total: number, needed: number): Verdict {
+  const { for: approvals, of: cast } = tally(votes);
+  if (cast - approvals > total - needed) return "rejected";
+  return approvals >= needed ? "accepted" : "undecided";
+}
+
+export function tally(votes: readonly boolean[]): Votes {
+  return { for: votes.filter(Boolean).length, of: votes.length };
+}

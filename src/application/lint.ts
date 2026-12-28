@@ -1,0 +1,292 @@
+import { realpathSync } from "node:fs";
+import path from "node:path";
+import type { Change } from "../domain/change.ts";
+import { isDirectory, overlaps, type Codebase, type Document, type Location } from "../domain/codebase.ts";
+import { DEFAULT_NOMINATE_VOTE, type ConfirmationSpec } from "../domain/confirmation.ts";
+import { isExempt, type Exemption } from "../domain/exemption.ts";
+import type { Finding } from "../domain/finding.ts";
+import { digest, fingerprintOf } from "../domain/fingerprint.ts";
+import { compareWithPrevious, openFindings, type Gap, type Report } from "../domain/report.ts";
+import type { RuleId, RuleMeta } from "../domain/rule.ts";
+import { withinScope } from "../domain/scope.ts";
+import { ResultCache } from "../infra/files/cache.ts";
+import { Checkpoints } from "../infra/files/checkpoints.ts";
+import { currentCommit } from "../infra/git.ts";
+import type { Config, RuleConfig } from "../infra/files/config.ts";
+import { RULES } from "../rules/registry.ts";
+import type { CheckCandidate, CheckContext, RuleModule, Target } from "../rules/types.ts";
+import { confirm } from "./confirm.ts";
+import { inputDigest } from "./inputs.ts";
+import { Reviewer } from "./llm/reviewer.ts";
+import { readCodebase } from "./read-codebase.ts";
+
+export type Progress = { stage: "checking"; done: number; total: number };
+
+export type LintInput = {
+  root: string;
+  /** Where the library may write cache, checkpoints and indexing files. */
+  workDir: string;
+  config?: Config | undefined;
+  exemptions?: readonly Exemption[] | undefined;
+  /** The report to compare with. */
+  previous?: Report | undefined;
+  model?: string | undefined;
+  thinking?: string | undefined;
+  concurrency?: number | undefined;
+  timeoutMs?: number | undefined;
+  language?: string | undefined;
+  /** When present, only targets touched by this change are checked. */
+  change?: Change | undefined;
+  rules?: readonly RuleModule[] | undefined;
+  onProgress?: ((progress: Progress) => void) | undefined;
+};
+
+export type LintCodebaseInput = Omit<LintInput, "root" | "change"> & {
+  codebase: Codebase;
+  root: string;
+  commit: string;
+  change?: Change | undefined;
+  gaps?: readonly Gap[] | undefined;
+  notices?: readonly string[] | undefined;
+};
+
+/** Runs lint on a repository: reads the codebase, then applies every enabled Rule. */
+export async function lint(input: LintInput): Promise<Report> {
+  const root = realpathSync(input.root);
+  const { codebase, gaps, notices } = await readCodebase(root, input.workDir);
+  const commit = await currentCommit(root);
+  return lintCodebase({ ...input, root, codebase, commit, gaps, notices });
+}
+
+/** Runs lint on facts already gathered; useful to tests and hosts that index themselves. */
+export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
+  const modules = input.rules ?? RULES;
+  const config: Config = input.config ?? { rules: {} };
+  const gaps: Gap[] = [...(input.gaps ?? [])];
+  const notices: string[] = [...(input.notices ?? [])];
+  const cache = new ResultCache(path.join(input.workDir, "cache"));
+  const checkpoints = new Checkpoints(path.join(input.workDir, "checkpoints"));
+  const documents = allDocuments(input.codebase);
+
+  const globalModel = input.model ?? config.model ?? "";
+  const globalThinking = input.thinking ?? config.thinking ?? "high";
+  const concurrency = input.concurrency ?? config.concurrency ?? 4;
+  const timeoutMs = input.timeoutMs ?? 10 * 60_000;
+  const language = input.language ?? "简体中文";
+
+  const reviewers = new Map<string, Reviewer>();
+  const reviewerFor = (model: string, thinking: string): Reviewer => {
+    const key = `${model}|${thinking}`;
+    const existing = reviewers.get(key);
+    if (existing !== undefined) return existing;
+    const created = new Reviewer(
+      { root: input.root, model, thinking, concurrency, timeoutMs, language },
+      checkpoints,
+    );
+    reviewers.set(key, created);
+    return created;
+  };
+
+  const byId = new Map(modules.map((module) => [module.meta.id, module]));
+  for (const id of Object.keys(config.rules)) {
+    if (!byId.has(id)) notices.push(`配置里有未知的 Rule：${id}`);
+  }
+
+  const findings: Finding[] = [];
+  const checked: { rule: RuleId; scope: Location }[] = [];
+  const exemptedCandidates: Finding[] = [];
+  let totalTargets = 0;
+  let doneTargets = 0;
+
+  const active: { module: RuleModule; ruleConfig: RuleConfig; options: unknown; confirmation?: ConfirmationSpec }[] = [];
+  for (const module of modules) {
+    const ruleConfig = config.rules[module.meta.id] ?? { enabled: true };
+    if (!ruleConfig.enabled) {
+      gaps.push({ rule: module.meta.id, scope: "./", reason: "已停用" });
+      continue;
+    }
+    let options: unknown = ruleConfig.options ?? {};
+    if (module.check.options !== undefined) {
+      try {
+        options = module.check.options.parse(options);
+      } catch (error) {
+        gaps.push({ rule: module.meta.id, scope: "./", reason: `配置有误：${(error as Error).message}` });
+        continue;
+      }
+    }
+    const confirmation =
+      module.check.kind === "llm"
+        ? (ruleConfig.confirmation ?? module.check.confirmation ?? DEFAULT_NOMINATE_VOTE)
+        : undefined;
+    active.push({ module, ruleConfig, options, ...(confirmation === undefined ? {} : { confirmation }) });
+  }
+
+  const planned = active.flatMap(({ module }) =>
+    module.check.targets(input.codebase).map((target) => ({ module, target })),
+  );
+  const targets = planned.filter(({ target }) =>
+    input.change === undefined ? true : isTouched(target, input.codebase, input.change),
+  );
+  totalTargets = targets.length;
+  input.onProgress?.({ stage: "checking", done: 0, total: totalTargets });
+
+  for (const { module, target } of targets) {
+    const entry = active.find(({ module: candidate }) => candidate.meta.id === module.meta.id);
+    if (entry === undefined) continue;
+    const { meta, check, fingerprint: moduleFingerprint } = module;
+    const ruleConfig = entry.ruleConfig;
+    const model = ruleConfig.model ?? globalModel;
+    const thinking = globalThinking;
+    const key = digest(
+      JSON.stringify({
+        rule: meta.id,
+        module: moduleFingerprint,
+        config: ruleConfig,
+        model,
+        thinking,
+        inputs: inputDigest(check.inputs(target, input.codebase), input.codebase),
+      }),
+    );
+    const cached = cache.get(key);
+    if (cached !== undefined) {
+      findings.push(...cached);
+      checked.push({ rule: meta.id, scope: target.location });
+      doneTargets += 1;
+      input.onProgress?.({ stage: "checking", done: doneTargets, total: totalTargets });
+      continue;
+    }
+
+    const ctx: CheckContext = {
+      codebase: input.codebase,
+      documents,
+      rule: meta,
+      options: entry.options,
+      ...(input.change === undefined ? {} : { change: input.change }),
+    };
+
+    if (check.kind === "program") {
+      try {
+        const raw = await check.program(target, ctx);
+        const produced = raw.flatMap((candidate) => toFinding(candidate, meta, target, input.codebase, { kind: "program" }, gaps));
+        findings.push(...produced);
+        cache.set(key, produced);
+        checked.push({ rule: meta.id, scope: target.location });
+      } catch (error) {
+        gaps.push({ rule: meta.id, scope: target.location, reason: (error as Error).message, mayRetry: true });
+      }
+    } else {
+      if (model === "") {
+        gaps.push({ rule: meta.id, scope: target.location, reason: "没有指定模型，需要判断的 Rule 没有查" });
+      } else {
+        const baseQuestion = check.prompt(target, ctx);
+        const result = await confirm(
+          entry.confirmation ?? DEFAULT_NOMINATE_VOTE,
+          reviewerFor(model, thinking),
+          baseQuestion,
+          target,
+          meta,
+          input.change !== undefined,
+        );
+        if (result.failure !== undefined) {
+          gaps.push({ rule: meta.id, scope: target.location, reason: result.failure, mayRetry: true });
+        }
+        const produced = result.accepted.flatMap(({ candidate, confirmation }) =>
+          toFinding(candidate, meta, target, input.codebase, confirmation, gaps),
+        );
+        findings.push(...produced);
+        if (result.failure === undefined) {
+          cache.set(key, produced);
+          checked.push({ rule: meta.id, scope: target.location });
+        }
+      }
+    }
+    doneTargets += 1;
+    input.onProgress?.({ stage: "checking", done: doneTargets, total: totalTargets });
+  }
+
+  const exemptions = input.exemptions ?? [];
+  const kept = findings.filter((finding) => {
+    const exempt = isExempt(exemptions, finding, finding.fingerprint);
+    if (exempt) exemptedCandidates.push(finding);
+    return !exempt;
+  });
+
+  const previous =
+    input.previous !== undefined && comparable(input.previous, input.change)
+      ? openFindings(input.previous).filter((finding) => !isExempt(exemptions, finding, finding.fingerprint))
+      : [];
+  const comparison = compareWithPrevious(kept, previous, {
+    fingerprint: (location) => fingerprintOf(input.codebase, location),
+    wasChecked: (finding) => checked.some(({ rule, scope }) => rule === finding.rule && withinScope(finding.location, scope)),
+  });
+
+  const severityOf = (rule: RuleId): number => (byId.get(rule)?.meta.severity === "must-fix" ? 0 : 1);
+  const sorted = [...comparison.findings].sort(
+    (a, b) =>
+      severityOf(a.rule) - severityOf(b.rule) ||
+      (a.rule < b.rule ? -1 : a.rule > b.rule ? 1 : 0) ||
+      (a.location < b.location ? -1 : a.location > b.location ? 1 : 0),
+  );
+
+  return {
+    version: 1,
+    kind: input.change === undefined ? "full" : "change",
+    commit: input.commit,
+    ...(input.change === undefined ? {} : { base: input.change.base }),
+    model: globalModel,
+    finishedAt: new Date().toISOString(),
+    findings: sorted,
+    gone: comparison.gone,
+    unchecked: comparison.unchecked,
+    rootCauses: [],
+    exempted: exemptedCandidates.length,
+    gaps,
+    notices,
+  };
+}
+
+function toFinding(
+  candidate: CheckCandidate,
+  meta: RuleMeta,
+  target: Target,
+  codebase: Codebase,
+  confirmation: Finding["confirmation"],
+  gaps: Gap[],
+): Finding[] {
+  if (!withinScope(candidate.location, target.location)) {
+    gaps.push({ rule: meta.id, scope: target.location, reason: `返回了范围外的位置：${candidate.location}` });
+    return [];
+  }
+  return [
+    {
+      ...candidate,
+      rule: meta.id,
+      fingerprint: fingerprintOf(codebase, candidate.location) ?? "",
+      confirmation,
+    },
+  ];
+}
+
+function isTouched(target: Target, codebase: Codebase, change: Change): boolean {
+  if (target.location === "./") return change.lines.size > 0;
+  if (isDirectory(target.location)) {
+    return [...change.lines.keys()].some((file) => file.startsWith(target.location));
+  }
+  if (target.location.includes("#")) {
+    const symbol = codebase.symbols.find((candidate) => candidate.location === target.location);
+    if (symbol === undefined) return false;
+    return [...(change.lines.get(symbol.file) ?? [])].some((line) =>
+      overlaps({ file: symbol.file, startLine: line, endLine: line }, symbol),
+    );
+  }
+  return change.lines.has(target.location);
+}
+
+function comparable(previous: Report, change: Change | undefined): boolean {
+  return change === undefined ? previous.kind === "full" : previous.kind === "change" && previous.base === change.base;
+}
+
+function allDocuments(codebase: Codebase): Document[] {
+  return [...codebase.conventions, ...codebase.glossaries, ...codebase.decisions, ...codebase.manifests];
+}
+

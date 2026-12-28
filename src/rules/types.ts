@@ -1,5 +1,6 @@
 import type { ZodType } from "zod";
 import type { Codebase, Document, Location } from "../domain/codebase.ts";
+import type { Change } from "../domain/change.ts";
 import type { ConfirmationSpec } from "../domain/confirmation.ts";
 import type { Candidate } from "../domain/finding.ts";
 import type { RuleMeta } from "../domain/rule.ts";
@@ -29,7 +30,10 @@ export type CheckContext<Options = unknown> = {
   codebase: Codebase;
   /** Repository documents: conventions, ADRs, glossaries and manifests. */
   documents: Document[];
+  rule: RuleMeta;
   options: Options;
+  /** Present in a change-scoped run. */
+  change?: Change | undefined;
 };
 
 type BaseCheck<Options> = {
@@ -60,4 +64,6 @@ export type Check<Options = unknown> = ProgramCheck<Options> | LlmCheck<Options>
 export type RuleModule = {
   meta: RuleMeta;
   check: Check;
+  /** Digest of `rule.md` and the Check implementation, for cache invalidation. */
+  fingerprint: string;
 };

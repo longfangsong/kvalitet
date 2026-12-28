@@ -1,12 +1,21 @@
-import type { Location } from "./codebase.ts";
+import { identityOf, type Candidate } from "./finding.ts";
 import type { RuleId } from "./rule.ts";
 
-/** A decision that one Finding need not be fixed, with its reason, kept in the evaluated repository. */
+/** The decision that a finding need not be fixed. It holds until the code changes in substance. */
 export type Exemption = {
   rule: RuleId;
-  location: Location;
+  location: string;
   target?: string | undefined;
   reason: string;
-  /** Of the code at the location when the exemption was written. */
   fingerprint: string;
 };
+
+export function isExempt(
+  exemptions: readonly Exemption[],
+  candidate: Pick<Candidate, "rule" | "location" | "target">,
+  fingerprint: string,
+): boolean {
+  return exemptions.some(
+    (exemption) => identityOf(exemption) === identityOf(candidate) && exemption.fingerprint === fingerprint,
+  );
+}
