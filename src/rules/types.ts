@@ -1,0 +1,63 @@
+import type { ZodType } from "zod";
+import type { Codebase, Document, Location } from "../domain/codebase.ts";
+import type { ConfirmationSpec } from "../domain/confirmation.ts";
+import type { Candidate } from "../domain/finding.ts";
+import type { RuleMeta } from "../domain/rule.ts";
+
+/** A place a Check examines. */
+export type Target = {
+  location: Location;
+  lines?: number[] | undefined;
+};
+
+/** A piece of input whose fingerprint is part of the cache key. */
+export type InputRef =
+  | { kind: "file"; path: string }
+  | { kind: "document"; path: string }
+  | { kind: "symbol"; location: Location }
+  | { kind: "references"; location: Location }
+  | { kind: "signatures" }
+  | { kind: "clones" }
+  | { kind: "package-imports" }
+  | { kind: "glossaries" }
+  | { kind: "manifests" };
+
+/** A Candidate before the engine stamps it with the Rule's identifier. */
+export type CheckCandidate = Omit<Candidate, "rule">;
+
+export type CheckContext<Options = unknown> = {
+  codebase: Codebase;
+  /** Repository documents: conventions, ADRs, glossaries and manifests. */
+  documents: Document[];
+  options: Options;
+};
+
+type BaseCheck<Options> = {
+  /** Validates and fills defaults for the Rule's per-repository options. */
+  options?: ZodType<Options> | undefined;
+  /** What this Rule examines. */
+  targets(codebase: Codebase): Target[];
+  /** Which inputs the result depends on, for cache invalidation. */
+  inputs(target: Target, codebase: Codebase): InputRef[];
+};
+
+export type ProgramCheck<Options = unknown> = BaseCheck<Options> & {
+  kind: "program";
+  program(target: Target, ctx: CheckContext<Options>): CheckCandidate[] | Promise<CheckCandidate[]>;
+};
+
+export type LlmCheck<Options = unknown> = BaseCheck<Options> & {
+  kind: "llm";
+  /** The question shown to the model for one target. */
+  prompt(target: Target, ctx: CheckContext<Options>): string;
+  /** Default confirmation when the repository configuration does not choose one. */
+  confirmation?: ConfirmationSpec | undefined;
+};
+
+export type Check<Options = unknown> = ProgramCheck<Options> | LlmCheck<Options>;
+
+/** One Rule as the engine sees it: its metadata from `rule.md` and its Check implementation. */
+export type RuleModule = {
+  meta: RuleMeta;
+  check: Check;
+};
