@@ -1,6 +1,6 @@
 import type { Votes } from "./finding.ts";
 
-export const NOMINATIONS = 3;
+export const NOMINATIONS = 6;
 export const VOTES = 5;
 export const VOTES_NEEDED = 4;
 

@@ -3,7 +3,7 @@ import type { Codebase } from "../../domain/codebase.ts";
 import { identityOf, mergeCandidates, type Candidate, type Votes } from "../../domain/finding.ts";
 import type { LayerMap } from "../../domain/layer-map.ts";
 import type { Gap } from "../../domain/report.ts";
-import type { ReviewUnit } from "../../domain/review-unit.ts";
+import { smallestPlace, type ReviewUnit } from "../../domain/review-unit.ts";
 import { ruleOf } from "../../domain/rule.ts";
 import { isPackageConfirmed } from "./confirm-package.ts";
 import { Evidence } from "./evidence.ts";
@@ -52,7 +52,10 @@ export async function review(reviewer: Reviewer, input: ReviewInput): Promise<Ju
   const nominated = await withProgress("nominating", units, input.onProgress, async (unit) => {
     const { candidates, failure } = await nominate(reviewer, evidence, unit, change !== undefined);
     if (failure !== undefined) gaps.push({ topic: unit.topic, scope: unit.location, reason: failure, mayRetry: true });
-    return candidates;
+    return candidates.map((candidate) => ({
+      ...candidate,
+      location: smallestPlace(codebase, unit.topic, candidate.location),
+    }));
   });
   const candidates = mergeCandidates([...known, ...nominated.flat()]);
   const [exempt, open] = [candidates.filter(input.isExempt), candidates.filter((candidate) => !input.isExempt(candidate))];

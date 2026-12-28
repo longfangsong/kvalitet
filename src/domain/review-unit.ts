@@ -93,6 +93,14 @@ function directoryUnits(codebase: Codebase, named: readonly CodeSymbol[]): Revie
   ];
 }
 
+/** A file with a single symbol is as deep as that symbol: both are one problem, kept at the symbol. */
+export function smallestPlace(codebase: Codebase, topic: Topic, location: Location): Location {
+  if (topic !== "depth") return location;
+  const symbols = codebase.symbols.filter(({ file, test }) => file === location && !test);
+  const [only] = symbols;
+  return symbols.length === 1 && only !== undefined && NAMED_KINDS.has(only.kind) ? only.location : location;
+}
+
 function isWorthReplacing(symbol: CodeSymbol): boolean {
   return symbol.endLine - symbol.startLine + 1 >= WORTH_REPLACING_LINES;
 }

@@ -50,7 +50,7 @@ test("a problem seen from a directory belongs to the symbol inside that has it",
     { when: ["## 目录 src/infra/", "depth/shallow", "## 任务\n对照"], answer: suspect },
     { when: ["## 目录 src/", "depth/shallow", "## 任务\n对照"], answer: suspect },
     { when: ["## 目录 src/application/", "depth/shallow", "## 任务\n对照"], answer: nominated("depth/shallow", "src/infra/compare.ts") },
-    { when: ["位置：src/infra/compare.ts"], answer: vote(true) },
+    { when: ["位置：src/infra/compare.ts#deepEqual"], answer: vote(true) },
     { when: ["位置：src/infra/clock.ts#now"], answer: vote(true) },
   ]);
   const report = await takeInventory(
@@ -60,6 +60,18 @@ test("a problem seen from a directory belongs to the symbol inside that has it",
   const asked = pi.questions().map(({ question }) => question);
   assert.ok(asked.some((question) => question.includes("## 目录 src/infra/") && question.includes("## 任务\n对照")));
   assert.equal(asked.filter((question) => question.includes("位置：src/infra/clock.ts#now")).length, 5);
+});
+
+test("the only symbol of a file and the file itself are equally deep, and one finding", async () => {
+  pi.reply([
+    { when: ["## 文件 src/infra/clock.ts", "depth/shallow", "## 任务\n对照"], answer: nominated("depth/shallow", "src/infra/clock.ts") },
+    { when: ["## 目录 src/infra/", "depth/shallow", "## 任务\n对照"], answer: nominated("depth/shallow", "src/infra/clock.ts#now") },
+    { when: ["位置：src/infra/clock.ts"], answer: vote(true) },
+  ]);
+  const report = await takeInventory(
+    inputFor(root, { disabledTopics: ["layer", "naming", "reinvention", "layout", "concepts"] }),
+  );
+  assert.deepEqual(rulesIn(report), ["depth/shallow src/infra/clock.ts#now"]);
 });
 
 test("a layer map nobody reviewed is not acted on, and a disabled topic is not looked at", async () => {

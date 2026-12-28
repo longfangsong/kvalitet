@@ -17,9 +17,15 @@ export function copySample(name: (typeof SAMPLES)[number]): string {
   return root;
 }
 
+/** At a fixed time, so that every copy of a sample has the same commit and its reports can be compared. */
 export function commitAll(root: string, message: string): void {
   git(root, "add", "-A");
-  git(root, "-c", "user.name=sample", "-c", "user.email=sample@example.invalid", "commit", "-q", "-m", message);
+  const author = ["-c", "user.name=sample", "-c", "user.email=sample@example.invalid"];
+  const time = "2026-01-01T00:00:00Z";
+  execFileSync("git", [...author, "commit", "-q", "-m", message], {
+    cwd: root,
+    env: { ...process.env, GIT_AUTHOR_DATE: time, GIT_COMMITTER_DATE: time },
+  });
 }
 
 export function git(root: string, ...args: string[]): string {
