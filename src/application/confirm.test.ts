@@ -22,7 +22,7 @@ test("nominate-vote merges nominations and accepts a candidate with enough votes
   const result = await confirm(
     { kind: "nominate-vote", nominations: 2, votes: 3, needed: 2 },
     reviewer(true),
-    "规则与代码",
+    () => "规则与代码",
     target,
     rule,
     false,
@@ -37,7 +37,7 @@ test("nominate-vote rejects after enough no votes", async () => {
   const result = await confirm(
     { kind: "nominate-vote", nominations: 1, votes: 3, needed: 2 },
     reviewer(false),
-    "规则与代码",
+    () => "规则与代码",
     target,
     rule,
     false,
@@ -54,7 +54,7 @@ test("single accepts candidates inside the target scope and drops those outside"
       ],
     }),
   } as unknown as Reviewer;
-  const result = await confirm({ kind: "single" }, fake, "规则与代码", target, rule, false);
+  const result = await confirm({ kind: "single" }, fake, () => "规则与代码", target, rule, false);
   assert.deepEqual(result.accepted.map(({ candidate }) => candidate.location), ["src/a.ts"]);
   assert.deepEqual(result.accepted[0]?.confirmation, { kind: "single" });
 });
@@ -72,12 +72,40 @@ test("a rule about another place or a concept gets it as the finding's target, a
       },
     }) as unknown as Reviewer;
   const pair = await confirm(
-    { kind: "single" }, answering(["src/b.ts", undefined, "src/a.ts"]), "规则", target, rule, false, "other-place",
+    { kind: "single" }, answering(["src/b.ts", undefined, "src/a.ts"]), () => "规则", target, rule, false, "other-place",
   );
   assert.deepEqual(pair.accepted.map(({ candidate }) => candidate.target), ["src/b.ts"]);
 
   const concept = await confirm(
-    { kind: "single" }, answering(["订单"]), "规则", { location: "./" }, rule, false, "concept",
+    { kind: "single" }, answering(["订单"]), () => "规则", { location: "./" }, rule, false, "concept",
   );
   assert.deepEqual(concept.accepted.map(({ candidate }) => [candidate.location, candidate.target]), [["./", "订单"]]);
+});
+
+test("symbols asked about together are nominated in one question and voted on one by one", async () => {
+  const symbols = ["src/a.ts#one", "src/a.ts#two"];
+  const questions: { question: string; turn: string }[] = [];
+  const fake = {
+    ask: async (question: string, turn: string) => {
+      questions.push({ question, turn });
+      if (!turn.startsWith("nomination")) return { refutation: "", holds: true, fixIsHarmful: false, reason: "" };
+      return {
+        candidates: [...symbols, "src/a.ts#unasked", "src/a.ts"].map((location) => ({
+          location, lines: [], problem: "问题", cost: "代价", fix: "修复",
+        })),
+      };
+    },
+  } as unknown as Reviewer;
+  const result = await confirm(
+    { kind: "nominate-vote", nominations: 1, votes: 1, needed: 1 },
+    fake,
+    ({ location }) => `代码 ${location}。`,
+    { location: "src/a.ts", symbols },
+    rule,
+    false,
+  );
+  assert.deepEqual(result.accepted.map(({ candidate }) => candidate.location), symbols);
+  const [nomination, ...votes] = questions.map(({ question }) => question);
+  assert.match(nomination ?? "", /代码 src\/a\.ts。[^]*- src\/a\.ts#one\n- src\/a\.ts#two/);
+  assert.deepEqual(votes.map((question) => question.split("。")[0]), symbols.map((symbol) => `代码 ${symbol}`));
 });

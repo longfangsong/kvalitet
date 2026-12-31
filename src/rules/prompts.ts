@@ -1,6 +1,6 @@
-import { backgroundDocuments, numbered } from "../application/evidence.ts";
+import { backgroundDocuments, codeOf, fileEvidence, numbered, usesOf } from "../application/evidence.ts";
 import { fileOf, isDirectory, parentOf, type Location } from "../domain/codebase.ts";
-import type { CheckContext } from "./types.ts";
+import type { CheckContext, Target } from "./types.ts";
 
 export function ruleAndBackground(ctx: CheckContext, options: { glossary?: boolean } = {}): string {
   return [
@@ -31,4 +31,15 @@ export function beforeChange(ctx: CheckContext, location: Location): string {
 
 export function withChange(ctx: CheckContext, location: Location, parts: readonly string[]): string {
   return [ruleAndBackground(ctx), ...(ctx.change === undefined ? [] : [beforeChange(ctx, location)]), ...parts].join("\n\n");
+}
+
+/** The whole file when its symbols are asked about together, otherwise one symbol and its uses. */
+export function symbolsPrompt({ location, symbols }: Target, ctx: CheckContext): string {
+  return withChange(
+    ctx,
+    location,
+    symbols === undefined
+      ? [codeOf(ctx.codebase, location), usesOf(ctx.codebase, location)]
+      : [fileEvidence(ctx.codebase, location, { uses: true })],
+  );
 }

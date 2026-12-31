@@ -11,6 +11,11 @@ import type { RuleMeta } from "../domain/rule.ts";
 export type Target = {
   location: Location;
   lines?: number[] | undefined;
+  /**
+   * The symbols in this file to judge, when they are asked about together. Findings are about one of them,
+   * and each is voted on as a Target of its own, so `prompt` must also answer for a single symbol.
+   */
+  symbols?: Location[] | undefined;
 };
 
 /** A piece of input whose fingerprint is part of the cache key. */

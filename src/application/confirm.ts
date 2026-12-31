@@ -33,11 +33,14 @@ const VoteAnswer = z.object({
   reason: z.string(),
 });
 
+/** What a Rule asks about a Target, before the task is added. */
+export type BaseQuestion = (target: Target) => string;
+
 /** Runs the confirmation a Rule chose for one target. */
 export async function confirm(
   spec: ConfirmationSpec,
   reviewer: Reviewer,
-  baseQuestion: string,
+  baseQuestion: BaseQuestion,
   target: Target,
   rule: RuleMeta,
   isOfChange: boolean,
@@ -50,14 +53,14 @@ export async function confirm(
 
 async function confirmSingle(
   reviewer: Reviewer,
-  baseQuestion: string,
+  baseQuestion: BaseQuestion,
   target: Target,
   rule: RuleMeta,
   isOfChange: boolean,
   subject?: Subject,
 ): Promise<ConfirmationResult> {
   try {
-    const answer = await reviewer.ask(nominationQuestion(baseQuestion, target, isOfChange, subject), "single", NominationAnswer);
+    const answer = await reviewer.ask(nominationQuestion(baseQuestion(target), target, isOfChange, subject), "single", NominationAnswer);
     return { accepted: acceptedFrom(answer.candidates, rule, target, { kind: "single" }, subject) };
   } catch (error) {
     return { accepted: [], failure: (error as Error).message };
@@ -67,13 +70,13 @@ async function confirmSingle(
 async function confirmNominateVote(
   spec: Extract<ConfirmationSpec, { kind: "nominate-vote" }>,
   reviewer: Reviewer,
-  baseQuestion: string,
+  baseQuestion: BaseQuestion,
   target: Target,
   rule: RuleMeta,
   isOfChange: boolean,
   subject?: Subject,
 ): Promise<ConfirmationResult> {
-  const question = nominationQuestion(baseQuestion, target, isOfChange, subject);
+  const question = nominationQuestion(baseQuestion(target), target, isOfChange, subject);
   const turns = await Promise.allSettled(
     Array.from({ length: spec.nominations }, (_, turn) => reviewer.ask(question, `nomination ${turn}`, NominationAnswer)),
   );
@@ -84,7 +87,9 @@ async function confirmNominateVote(
   let failure = failed.length === 0 ? undefined : `${spec.nominations} 次提名有 ${failed.length} 次失败：${(failed[0]?.reason as Error).message}`;
 
   for (const candidate of candidates) {
-    const result = await voteOn(reviewer, baseQuestion, candidate, target, rule, spec, isOfChange);
+    // A vote is about one symbol, so it sees only that one, however many were asked about together.
+    const voteBase = baseQuestion(target.symbols === undefined ? target : { location: candidate.location });
+    const result = await voteOn(reviewer, voteBase, candidate, target, rule, spec, isOfChange);
     if (result.failure !== undefined) failure ??= result.failure;
     if (result.verdict === "accepted") {
       accepted.push({ candidate, confirmation: { kind: "nominate-vote", votes: result.votes } });
@@ -133,6 +138,7 @@ function acceptedFrom(
     // A concept has no single place; pinning it to the target keeps its identity stable.
     const location = subject === "concept" ? target.location : item.location;
     if (!withinScope(location, target.location)) return [];
+    if (target.symbols?.includes(location) === false) return [];
     const about = item.target?.trim() ?? "";
     // Without it the finding could not be told apart, and the Rule demands it.
     if (subject !== undefined && (about === "" || about === location)) return [];
@@ -158,11 +164,16 @@ const SUBJECT_ASKED: Record<Subject, string> = {
 function nominationQuestion(baseQuestion: string, target: Target, isOfChange: boolean, subject: Subject | undefined): string {
   return [
     baseQuestion,
+    ...(target.symbols === undefined
+      ? []
+      : [`## 要检查的符号\n只检查下面这些，每个都要单独对照规则判断：\n${target.symbols.map((symbol) => `- ${symbol}`).join("\n")}`]),
     [
       "## 任务",
       `只提出很可能有问题、值得改的地方。没有就给空数组，这很正常。`,
       ...(isOfChange ? ["只提出本次变更引入或加重的问题；变更之前就有的不要提。"] : []),
-      `location 必须落在 \`${target.location}\` 之内：文件写 \`路径\`，符号写 \`路径#名字\`（方法是 \`路径#类型.方法\`）。`,
+      target.symbols === undefined
+        ? `location 必须落在 \`${target.location}\` 之内：文件写 \`路径\`，符号写 \`路径#名字\`（方法是 \`路径#类型.方法\`）。`
+        : "location 必须照抄上面清单中的一项。",
       ...(subject === undefined ? [] : [SUBJECT_ASKED[subject]]),
       "修复方向不得引入另一类问题。",
       '输出：{"candidates":[{"location":"位置",' +

@@ -93,8 +93,10 @@ test("whatever changes a prompt also changes the cache key", () => {
     for (const [name, mutation] of Object.entries(mutations)) {
       const mutated = { ...full, ...mutation };
       for (const target of targets) {
+        // Votes show each symbol of a group on its own.
+        const asked = [target, ...(target.symbols ?? []).map((location) => ({ location }))];
         const [before, after] = [full, mutated].map((codebase) => ({
-          prompt: check.prompt(target, { codebase, documents: [], rule: meta, options: {} }),
+          prompt: asked.map((one) => check.prompt(one, { codebase, documents: [], rule: meta, options: {} })).join("\n"),
           key: inputDigest(check.inputs(target, codebase), codebase),
         }));
         if (before?.prompt !== after?.prompt) assert.notEqual(before?.key, after?.key, `${meta.id} ${target.location}: ${name}`);
@@ -107,5 +109,13 @@ test("rules about layers and terms have nothing to check where none are document
   const undocumented = { ...full, conventions: [], glossaries: [], decisions: [] };
   for (const id of ["layer/misplaced", "layer/mixed-roles", "naming/synonym", "naming/missing-term"]) {
     assert.deepEqual(RULES.find(({ meta }) => meta.id === id)?.check.targets(undocumented), [], id);
+  }
+});
+
+test("rules about single symbols ask about each file once, naming every symbol", () => {
+  const names = ["one", "two"].map((name) => ({ ...symbol, location: `src/a/one.ts#${name}`, name, kind: "function" as const, startLine: 1, endLine: 6 }));
+  for (const id of ["layer/mixed-roles", "naming/misleading"]) {
+    const targets = RULES.find(({ meta }) => meta.id === id)?.check.targets({ ...full, symbols: names });
+    assert.deepEqual(targets, [{ location: "src/a/one.ts", symbols: names.map(({ location }) => location) }], id);
   }
 });

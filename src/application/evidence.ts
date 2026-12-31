@@ -35,14 +35,7 @@ export function backgroundDocuments(codebase: Codebase, options: { glossary?: bo
     ...(options.glossary === false ? [] : codebase.glossaries),
     ...codebase.decisions,
   ];
-  const decisions = codebase.decisions.length > 0
-    ? ["设计决策记录，相关时请自行查看：", ...codebase.decisions.map(({ path, text }) => `- ${path}：${titleOf(text)}`)].join("\n")
-    : "";
-  return [documentsBlock(documents), decisions].filter((part) => part !== "").join("\n\n");
-}
-
-export function titleOf(markdown: string): string {
-  return /^#\s+(.+)$/m.exec(markdown)?.[1] ?? "";
+  return documentsBlock(documents);
 }
 
 /** The full code of one symbol, or a file, with line numbers. */

@@ -69,6 +69,7 @@ Check 是判别联合类型：
 export type Target = {
   location: Location;      // 文件、符号或目录
   lines?: number[];
+  symbols?: Location[];    // 合并提问时，这个文件里要判断的符号
 };
 
 export type CheckContext = {
@@ -102,7 +103,8 @@ export type Check<Options = unknown> =
 - `subject` 表示仅凭位置不足以确定 Finding 的身份：`other-place` 是与另一处成对，一对只算一条；`concept` 是全库范围内的一个概念。
 - LLM 判定由 `prompt` 给出问题，由 `confirmation` 决定候选是否成立；默认策略是“多次提名 + 投票”。
 - `targets` 和 `inputs` 由 Check 自己声明，中央调度不认识任何具体 Rule。
-- 变更模式下，engine 只保留被改动触及的目标：文件看改动行是否在文件内，符号看是否与改动行重叠，目录看是否有改动文件在其下，全库目标看是否有任何改动。程序判定的结果再按行过滤，只留下落在改动行上的；被移动的文件整个算作改动。
+- 目标带 `symbols` 时，这些符号在一次提名里一起问，Finding 仍定位到单个符号；投票时每条候选只看它自己的符号。`layer/mixed-roles` 和 `naming/misleading` 这样做，提问次数约为逐个符号提问的四分之一。
+- 变更模式下，engine 只保留被改动触及的目标（合并提问的只保留触及的符号）：文件看改动行是否在文件内，符号看是否与改动行重叠，目录看是否有改动文件在其下，全库目标看是否有任何改动。程序判定的结果再按行过滤，只留下落在改动行上的；被移动的文件整个算作改动。
 - Check 产出的位置必须落在 `targets` 声明的范围内；否则丢弃并记为 Gap。
 
 ### 类别文档
@@ -118,7 +120,7 @@ export type Check<Options = unknown> =
 1. **索引**：读取仓库文件、文档和 manifest；生成 SCIP 索引得到符号、引用和包使用；用 jscpd 找相近代码。
 2. **准备**：读取配置、Exemption 和上次报告；加载启用的 Rule。
 3. **计算目标**：每条 Rule 调 `targets(codebase)`；变更模式下过滤出被改动触及的目标。
-4. **执行**：对每个 (Rule, 目标)：
+4. **执行**：各目标并行，所有模型合计的同时调用数不超过并发数；结果按计划顺序汇总。对每个 (Rule, 目标)：
    - 计算缓存键；命中则复用结果；
    - 未命中则运行程序判定，或按配置的确认方式运行 LLM 判定；
    - 失败、输入缺失或模型不可用记为 Gap。
@@ -136,6 +138,7 @@ export type Check<Options = unknown> =
   - Check 实现文件的内容指纹
   - 生效的配置（含 options、确认方式）
   - 模型与 thinking 设置
+  - 合并提问时的符号清单
   - Check 通过 `inputs` 声明的输入指纹
 - `inputs` 可以指向文件、符号、文档、manifest、全库签名等；由 Check 声明，engine 负责计算指纹。
 - `registry.test.ts` 逐条核对：改动任何一种事实，只要提示词变了，缓存键就必须变。

@@ -169,3 +169,77 @@ test("asks no model when told so, even for a rule with its own model", async () 
   assert.equal(report.model, "");
   assert.deepEqual(report.gaps.map(({ reason }) => reason), ["本次不使用模型，需要判断的 Rule 没有查"]);
 });
+
+/** Judges the symbols `f` and `g` of each file together, finding `f` at fault. */
+function groupedRule(asked: (string[] | undefined)[]): RuleModule {
+  return {
+    meta,
+    fingerprint: "fp",
+    check: {
+      kind: "program",
+      targets: (base) => base.files.map(({ path: file }) => ({ location: file, symbols: [`${file}#f`, `${file}#g`] })),
+      inputs: (target) => [{ kind: "file", path: target.location }],
+      program: (target) => {
+        asked.push(target.symbols);
+        return (target.symbols ?? []).filter((location) => location.endsWith("#f")).map((location) => ({
+          location, lines: [], problem: "示例问题", cost: "示例代价", fix: "示例修复",
+        }));
+      },
+    },
+  };
+}
+
+test("a change leaves only the touched symbols of a group to check, and the rest unknown", async () => {
+  const symbol = { file: "src/a.ts", kind: "function" as const, signature: "", exported: true, test: false };
+  const base: Codebase = {
+    ...codebase(["src/a.ts", "src/b.ts"]),
+    symbols: [
+      { ...symbol, location: "src/a.ts#f", name: "f", startLine: 1, endLine: 1 },
+      { ...symbol, location: "src/a.ts#g", name: "g", startLine: 2, endLine: 2 },
+    ],
+  };
+  const asked: (string[] | undefined)[] = [];
+  const workDir = mkdtempSync(path.join(tmpdir(), "kvalitet-lint-"));
+  const input = { root: "/repo", commit: "abc", codebase: base, workDir, rules: [groupedRule(asked)] };
+  const changing = (line: number) => ({
+    base: "abc", lines: new Map([["src/a.ts", new Set([line])]]), added: [], removed: [], moved: new Set<string>(), before: new Map(),
+  });
+  const first = await lintCodebase({ ...input, change: changing(1) });
+  const second = await lintCodebase({ ...input, change: changing(2), previous: first });
+  assert.deepEqual(asked, [["src/a.ts#f"], ["src/a.ts#g"]], "another part of the group is another question");
+  assert.deepEqual(first.findings.map(({ location }) => location), ["src/a.ts#f"]);
+  assert.deepEqual(second.unchecked.map(({ location }) => location), ["src/a.ts#f"], "`f` was not looked at again");
+  assert.deepEqual(second.gone, []);
+});
+
+test("checks targets side by side within the limit, and reports them in the planned order", async () => {
+  const files = ["a", "b", "c", "d", "e"].map((name) => `src/${name}.ts`);
+  let running = 0;
+  let most = 0;
+  const slow: RuleModule = {
+    meta,
+    fingerprint: "fp",
+    check: {
+      kind: "program",
+      targets: (base) => base.files.map((file) => ({ location: file.path })),
+      inputs: (target) => [{ kind: "file", path: target.location }],
+      program: async ({ location }) => {
+        running += 1;
+        most = Math.max(most, running);
+        await new Promise((resolve) => setTimeout(resolve, 5 * (files.length - files.indexOf(location))));
+        running -= 1;
+        throw new Error("查不了");
+      },
+    },
+  };
+  const report = await lintCodebase({
+    root: "/repo",
+    commit: "abc",
+    codebase: codebase(files),
+    workDir: mkdtempSync(path.join(tmpdir(), "kvalitet-lint-")),
+    rules: [slow],
+    concurrency: 3,
+  });
+  assert.equal(most, 3);
+  assert.deepEqual(report.gaps.map(({ scope }) => scope), files);
+});

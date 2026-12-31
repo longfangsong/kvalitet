@@ -1,5 +1,6 @@
 import { realpathSync } from "node:fs";
 import path from "node:path";
+import pLimit from "p-limit";
 import { ZodError } from "zod";
 import type { Change } from "../domain/change.ts";
 import { fileOf, isDirectory, overlaps, type Codebase, type Document, type Location } from "../domain/codebase.ts";
@@ -55,6 +56,9 @@ export type LintCodebaseInput = Omit<LintInput, "root" | "change"> & {
   notices?: readonly string[] | undefined;
 };
 
+/** What checking one target came to. */
+type TargetResult = { findings: Finding[]; checked: { rule: RuleId; scope: Location }[]; gaps: Gap[] };
+
 /** Runs lint on a repository: reads the codebase, then applies every enabled Rule. */
 export async function lint(input: LintInput): Promise<Report> {
   const root = realpathSync(input.root);
@@ -79,14 +83,16 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
   const timeoutMs = input.timeoutMs ?? 10 * 60_000;
   const language = input.language ?? "简体中文";
 
+  const modelCalls = pLimit(concurrency);
   const reviewers = new Map<string, Reviewer>();
   const reviewerFor = (model: string, thinking: string): Reviewer => {
     const key = `${model}|${thinking}`;
     const existing = reviewers.get(key);
     if (existing !== undefined) return existing;
     const created = new Reviewer(
-      { root: input.root, model, thinking, concurrency, timeoutMs, language },
+      { root: input.root, model, thinking, timeoutMs, language },
       checkpoints,
+      modelCalls,
     );
     reviewers.set(key, created);
     return created;
@@ -97,8 +103,6 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
     if (!byId.has(id)) notices.push(`配置里有未知的 Rule：${id}`);
   }
 
-  const findings: Finding[] = [];
-  const checked: { rule: RuleId; scope: Location }[] = [];
   const exemptedCandidates: Finding[] = [];
   let totalTargets = 0;
   let doneTargets = 0;
@@ -155,15 +159,16 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
   const planned = active.flatMap(({ module }) =>
     module.check.targets(input.codebase).map((target) => ({ module, target })),
   );
-  const targets = planned.filter(({ target }) =>
-    input.change === undefined ? true : isTouched(target, input.codebase, input.change),
-  );
+  const targets = planned.flatMap(({ module, target }) => {
+    const part = input.change === undefined ? target : touchedPart(target, input.codebase, input.change);
+    return part === undefined ? [] : [{ module, target: part }];
+  });
   totalTargets = targets.length;
   input.onProgress?.({ stage: "checking", done: 0, total: totalTargets });
 
-  for (const { module, target } of targets) {
+  const checkTarget = async ({ module, target }: (typeof targets)[number]): Promise<TargetResult> => {
     const entry = active.find(({ module: candidate }) => candidate.meta.id === module.meta.id);
-    if (entry === undefined) continue;
+    if (entry === undefined) return { findings: [], checked: [], gaps: [] };
     const { meta, check, fingerprint: moduleFingerprint } = module;
     const ruleConfig = entry.ruleConfig;
     const model = entry.model;
@@ -176,17 +181,15 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
         model,
         thinking,
         changeBase: input.change?.base,
+        symbols: target.symbols,
         inputs: inputDigest(check.inputs(target, input.codebase), input.codebase),
       }),
     );
     const cached = cache.get(key);
-    if (cached !== undefined) {
-      findings.push(...cached);
-      checked.push({ rule: meta.id, scope: target.location });
-      doneTargets += 1;
-      input.onProgress?.({ stage: "checking", done: doneTargets, total: totalTargets });
-      continue;
-    }
+    // Only the symbols asked about were looked at, not the rest of their file.
+    const checked = (target.symbols ?? [target.location]).map((scope) => ({ rule: meta.id, scope }));
+    if (cached !== undefined) return { findings: cached, checked, gaps: [] };
+    const gaps: Gap[] = [];
 
     const ctx: CheckContext = {
       codebase: input.codebase,
@@ -202,14 +205,15 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
         const raw = await check.program(target, ctx);
         const relevant = input.change === undefined ? raw : raw.filter((candidate) => isIntroduced(candidate, input.change));
         const produced = relevant.flatMap((candidate) => toFinding(candidate, meta, target, input.codebase, { kind: "program" }, gaps));
-        findings.push(...produced);
         cache.set(key, produced);
-        checked.push({ rule: meta.id, scope: target.location });
+        return { findings: produced, checked, gaps };
       } catch (error) {
         gaps.push({ rule: meta.id, scope: target.location, reason: (error as Error).message, mayRetry: true });
+        return { findings: [], checked: [], gaps };
       }
-    } else {
-      const baseQuestion = [
+    }
+    const baseQuestion = (asked: Target): string =>
+      [
         ...(input.change === undefined
           ? []
           : [
@@ -217,32 +221,44 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
                 baseDir === undefined ? "无法导出" : `在只读目录 \`${baseDir}\`，可以用工具查看`
               }。`,
             ]),
-        check.prompt(target, ctx),
+        check.prompt(asked, ctx),
       ].join("\n\n");
-      const result = await confirm(
-        entry.confirmation ?? DEFAULT_NOMINATE_VOTE,
-        reviewerFor(model, thinking),
-        baseQuestion,
-        target,
-        meta,
-        input.change !== undefined,
-        check.subject,
-      );
-      if (result.failure !== undefined) {
-        gaps.push({ rule: meta.id, scope: target.location, reason: result.failure, mayRetry: true });
-      }
-      const produced = result.accepted.flatMap(({ candidate, confirmation }) =>
-        toFinding(candidate, meta, target, input.codebase, confirmation, gaps),
-      );
-      findings.push(...produced);
-      if (result.failure === undefined) {
-        cache.set(key, produced);
-        checked.push({ rule: meta.id, scope: target.location });
-      }
+    const result = await confirm(
+      entry.confirmation ?? DEFAULT_NOMINATE_VOTE,
+      reviewerFor(model, thinking),
+      baseQuestion,
+      target,
+      meta,
+      input.change !== undefined,
+      check.subject,
+    );
+    const produced = result.accepted.flatMap(({ candidate, confirmation }) =>
+      toFinding(candidate, meta, target, input.codebase, confirmation, gaps),
+    );
+    if (result.failure !== undefined) {
+      gaps.push({ rule: meta.id, scope: target.location, reason: result.failure, mayRetry: true });
+      return { findings: produced, checked: [], gaps };
     }
-    doneTargets += 1;
-    input.onProgress?.({ stage: "checking", done: doneTargets, total: totalTargets });
-  }
+    cache.set(key, produced);
+    return { findings: produced, checked, gaps };
+  };
+
+  // As many targets as model calls: enough to keep the calls busy, few enough that an interrupted run has finished targets.
+  const inProgress = pLimit(concurrency);
+  const results = await Promise.all(
+    targets.map((planned) =>
+      inProgress(async () => {
+        const result = await checkTarget(planned);
+        doneTargets += 1;
+        input.onProgress?.({ stage: "checking", done: doneTargets, total: totalTargets });
+        return result;
+      }),
+    ),
+  );
+  // In the planned order, so that a report does not depend on which answer came first.
+  const findings = results.flatMap((result) => result.findings);
+  const checked = results.flatMap((result) => result.checked);
+  gaps.push(...results.flatMap((result) => result.gaps));
 
   const confirmed: Finding[] = [];
   for (const finding of findings) {
@@ -366,6 +382,13 @@ function toFinding(
       confirmation,
     },
   ];
+}
+
+/** What a change leaves to check of a target; undefined when it leaves nothing. */
+function touchedPart(target: Target, codebase: Codebase, change: Change): Target | undefined {
+  if (target.symbols === undefined) return isTouched(target, codebase, change) ? target : undefined;
+  const symbols = target.symbols.filter((location) => isTouched({ location }, codebase, change));
+  return symbols.length === 0 ? undefined : { ...target, symbols };
 }
 
 function isTouched(target: Target, codebase: Codebase, change: Change): boolean {

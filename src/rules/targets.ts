@@ -21,6 +21,14 @@ export function namedSymbols(
     .map((symbol) => ({ location: symbol.location }));
 }
 
+/** Asks about the symbols of one file together: far fewer questions than one for each symbol. */
+export function byFile(symbols: readonly Target[]): Target[] {
+  return [...Map.groupBy(symbols, ({ location }) => fileOf(location))].map(([file, group]) => ({
+    location: file,
+    symbols: [...new Set(group.map(({ location }) => location))],
+  }));
+}
+
 /** Directories that have at least `minParts` non-entry children. */
 export function directories(codebase: Codebase, minParts = 2): Target[] {
   return [...directoriesOf(codebase.files)]
@@ -92,6 +100,15 @@ export function fileInputsFor(paths: readonly string[]): InputRef[] {
 /** One symbol with everything its evidence shows: the file around it and who uses it. */
 export function symbolInputs({ location }: Target): InputRef[] {
   return [...fileInputsFor([fileOf(location)]), { kind: "symbol", location }, { kind: "references", location }];
+}
+
+/** Symbols asked about together: their file, who uses it, and each symbol as its own question for a vote shows it. */
+export function groupedSymbolInputs({ location, symbols = [] }: Target): InputRef[] {
+  return [
+    ...fileInputsFor([location]),
+    { kind: "references", location },
+    ...symbols.map((symbol): InputRef => ({ kind: "symbol", location: symbol })),
+  ];
 }
 
 export function filesWithSymbols(codebase: Codebase): Target[] {
