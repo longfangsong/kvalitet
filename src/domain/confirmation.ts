@@ -16,6 +16,17 @@ export const DEFAULT_NOMINATE_VOTE: ConfirmationSpec = {
   needed: DEFAULT_VOTES_NEEDED,
 };
 
+/**
+ * For Rules whose problems a single nomination hardly ever misses, as measured with planted defects.
+ * The second one is there to be safe.
+ */
+export const FEW_NOMINATIONS: ConfirmationSpec = {
+  kind: "nominate-vote",
+  nominations: 2,
+  votes: DEFAULT_VOTES,
+  needed: DEFAULT_VOTES_NEEDED,
+};
+
 export type Verdict = "accepted" | "rejected" | "undecided";
 
 /** Decided as soon as no outstanding vote could change it; a vote that failed counts for neither side. */

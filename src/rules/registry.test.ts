@@ -114,7 +114,7 @@ test("rules about layers and terms have nothing to check where none are document
 
 test("rules about single symbols ask about each file once, naming every symbol", () => {
   const names = ["one", "two"].map((name) => ({ ...symbol, location: `src/a/one.ts#${name}`, name, kind: "function" as const, startLine: 1, endLine: 6 }));
-  for (const id of ["layer/mixed-roles", "naming/misleading"]) {
+  for (const id of ["layer/mixed-roles", "naming/misleading", "reinvention/internal", "reinvention/available", "reinvention/new-dependency"]) {
     const targets = RULES.find(({ meta }) => meta.id === id)?.check.targets({ ...full, symbols: names });
     assert.deepEqual(targets, [{ location: "src/a/one.ts", symbols: names.map(({ location }) => location) }], id);
   }

@@ -103,7 +103,7 @@ export type Check<Options = unknown> =
 - `subject` 表示仅凭位置不足以确定 Finding 的身份：`other-place` 是与另一处成对，一对只算一条；`concept` 是全库范围内的一个概念。
 - LLM 判定由 `prompt` 给出问题，由 `confirmation` 决定候选是否成立；默认策略是“多次提名 + 投票”。
 - `targets` 和 `inputs` 由 Check 自己声明，中央调度不认识任何具体 Rule。
-- 目标带 `symbols` 时，这些符号在一次提名里一起问，Finding 仍定位到单个符号；投票时每条候选只看它自己的符号。`layer/mixed-roles` 和 `naming/misleading` 这样做，提问次数约为逐个符号提问的四分之一。
+- 目标带 `symbols` 时，这些符号在一次提名里一起问，Finding 仍定位到单个符号；投票时每条候选只看它自己的符号。`layer/mixed-roles`、`naming/misleading` 和三条 `reinvention/*` 这样做，提问次数约为逐个符号提问的三分之一。
 - 变更模式下，engine 只保留被改动触及的目标（合并提问的只保留触及的符号）：文件看改动行是否在文件内，符号看是否与改动行重叠，目录看是否有改动文件在其下，全库目标看是否有任何改动。程序判定的结果再按行过滤，只留下落在改动行上的；被移动的文件整个算作改动。
 - Check 产出的位置必须落在 `targets` 声明的范围内；否则丢弃并记为 Gap。
 
@@ -154,6 +154,7 @@ export type Check<Options = unknown> =
   - `nominate-vote`：默认；多次独立提名取并集，再对每条 Candidate 独立投票，达到门槛才成为 Finding。
 - 配置只允许选择该 Check 支持的策略；`program` Check 只能配置 `program`。
 - 每次 LLM 审阅都从全新上下文开始；默认提名 4 次、3 票中至少 2 票赞成，按标注结果调整；剩下的票改变不了结论时就不再投。
+- `layer/mixed-roles` 和三条 `reinvention/*` 默认只提名 2 次：在埋入的缺陷上单次提名就全部找到。`naming/misleading` 的隐蔽缺陷单次只能找到约三分之二，保持 4 次。
 - 变更模式下，基准提交的代码会导出到只读目录，LLM 审阅者默认可以用工具查看旧实现。
 - 模型连续失败 8 次后停止调用，其余范围记为 Gap；已完成的审阅保留。
 - 推荐新依赖时，到 crates.io 或 npm 确认包存在且最近两年内有发布；核实不了就记为 Gap 或丢弃该候选。

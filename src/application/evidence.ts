@@ -91,6 +91,8 @@ export function fileEvidence(
   ].join("\n\n");
 }
 
+const NO_CLONES = "（工具没有找到；写法不同但功能相同的，请对照全库签名）";
+
 /** Everything around one symbol: file head, full body, callers, clones and optionally all signatures. */
 export function symbolEvidence(
   codebase: Codebase,
@@ -111,11 +113,19 @@ export function symbolEvidence(
     ...(options.clones === true
       ? [
           "## 仓库内相近的代码",
-          clones.map((clone) => excerpt(codebase, clone)).join("\n\n") || "（工具没有找到；写法不同但功能相同的，请对照全库签名）",
+          clones.map((clone) => excerpt(codebase, clone)).join("\n\n") || NO_CLONES,
         ]
       : []),
-    ...(options.signatures === true ? [`## 全库函数签名\n${signatures(codebase)}`] : []),
+    ...(options.signatures === true ? [allSignatures(codebase)] : []),
   ].join("\n\n");
+}
+
+/** Code elsewhere that looks like code in this file, both sides shown so that each pair can be told to a symbol. */
+export function fileClones(codebase: Codebase, path: string): string {
+  const pairs = codebase.clones
+    .filter(({ first, second }) => first.file === path || second.file === path)
+    .map(({ first, second }) => `${excerpt(codebase, first)}\n与\n${excerpt(codebase, second)}`);
+  return `## 仓库内相近的代码\n${pairs.join("\n\n") || NO_CLONES}`;
 }
 
 /** A directory: direct children, references between them, entry file and external users. */
@@ -207,11 +217,12 @@ function users(codebase: Codebase, location: Location): string {
   return inTests > 0 ? `${listed}；另有测试 ${inTests} 处` : listed;
 }
 
-export function signatures(codebase: Codebase): string {
-  return codebase.symbols
+/** Every production function, for finding one that does the same in another way. */
+export function allSignatures(codebase: Codebase): string {
+  const signatures = codebase.symbols
     .filter(({ kind, test }) => !test && (kind === "function" || kind === "method"))
-    .map(({ location, signature }) => `${location}  ${oneLine(signature)}`)
-    .join("\n");
+    .map(({ location, signature }) => `${location}  ${oneLine(signature)}`);
+  return `## 全库函数签名\n${signatures.join("\n")}`;
 }
 
 function excerpt(codebase: Codebase, { file, startLine, endLine }: LineRange): string {

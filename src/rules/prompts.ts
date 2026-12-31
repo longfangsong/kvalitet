@@ -1,4 +1,14 @@
-import { backgroundDocuments, codeOf, fileEvidence, numbered, usesOf } from "../application/evidence.ts";
+import {
+  allSignatures,
+  backgroundDocuments,
+  codeOf,
+  documentsBlock,
+  fileClones,
+  fileEvidence,
+  numbered,
+  symbolEvidence,
+  usesOf,
+} from "../application/evidence.ts";
 import { fileOf, isDirectory, parentOf, type Location } from "../domain/codebase.ts";
 import type { CheckContext, Target } from "./types.ts";
 
@@ -42,4 +52,20 @@ export function symbolsPrompt({ location, symbols }: Target, ctx: CheckContext):
       ? [codeOf(ctx.codebase, location), usesOf(ctx.codebase, location)]
       : [fileEvidence(ctx.codebase, location, { uses: true })],
   );
+}
+
+/** Code that something else may already provide, with the dependencies and, if asked for, what else this repository has. */
+export function replaceablePrompt(
+  { location, symbols }: Target,
+  ctx: CheckContext,
+  { elsewhere = false }: { elsewhere?: boolean } = {},
+): string {
+  const code =
+    symbols === undefined
+      ? [symbolEvidence(ctx.codebase, location, { clones: elsewhere, signatures: elsewhere })]
+      : [
+          fileEvidence(ctx.codebase, location, { uses: true }),
+          ...(elsewhere ? [fileClones(ctx.codebase, location), allSignatures(ctx.codebase)] : []),
+        ];
+  return withChange(ctx, location, [...code, documentsBlock(ctx.codebase.manifests)]);
 }
