@@ -1,4 +1,5 @@
 import type { Document } from "./codebase.ts";
+import { wordsOf } from "./words.ts";
 
 export type Term = { name: string; avoid: string[] };
 
@@ -21,16 +22,8 @@ export function termsOf(glossaries: readonly Document[]): Term[] {
 
 /** Terms whose avoided words occur in a name, as whole words. A hint only: the word may mean something else here. */
 export function avoidedWordsIn(name: string, terms: readonly Term[]): { word: string; term: string }[] {
-  const words = ` ${wordsOf(name)} `;
+  const words = ` ${wordsOf(name).join(" ")} `;
   return terms.flatMap((term) =>
-    term.avoid.filter((word) => words.includes(` ${wordsOf(word)} `)).map((word) => ({ word, term: term.name })),
+    term.avoid.filter((word) => words.includes(` ${wordsOf(word).join(" ")} `)).map((word) => ({ word, term: term.name })),
   );
-}
-
-function wordsOf(name: string): string {
-  return name
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim()
-    .toLowerCase();
 }

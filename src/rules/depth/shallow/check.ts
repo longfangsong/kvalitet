@@ -3,7 +3,7 @@ import type { Codebase } from "../../../domain/codebase.ts";
 import { isDirectory } from "../../../domain/codebase.ts";
 import { defineRule } from "../../define.ts";
 import { withChange } from "../../prompts.ts";
-import { depthTargets, documentInputs, fileInputsFor, filesUnder, referenceInputsFor } from "../../targets.ts";
+import { depthTargets, documentInputs, fileInputsFor, filesUnder } from "../../targets.ts";
 import type { InputRef, LlmCheck, Target } from "../../types.ts";
 
 const check: LlmCheck = {
@@ -13,7 +13,8 @@ const check: LlmCheck = {
     isDirectory(target.location)
       ? [
           ...fileInputsFor(filesUnder(codebase, target.location)),
-          ...referenceInputsFor(codebase, [target.location]),
+          { kind: "signatures", within: target.location },
+          { kind: "references", location: target.location },
           ...documentInputs(codebase),
         ]
       : [...fileInputsFor([target.location]), { kind: "references", location: target.location }, ...documentInputs(codebase)],

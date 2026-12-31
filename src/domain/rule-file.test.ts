@@ -3,7 +3,7 @@ import test from "node:test";
 import { parseRuleFile } from "./rule-file.ts";
 
 const valid = `---
-id: naming/public-contract
+id: naming/misleading
 severity: must-fix
 ---
 
@@ -15,7 +15,7 @@ severity: must-fix
 test("parses frontmatter and body", () => {
   const meta = parseRuleFile(valid, "naming");
   assert.deepEqual(meta, {
-    id: "naming/public-contract",
+    id: "naming/misleading",
     category: "naming",
     severity: "must-fix",
     meaning: "导出/公有的名字必须与实现相符。\n\n什么不算：测试里的辅助函数。",

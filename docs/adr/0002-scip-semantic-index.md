@@ -2,7 +2,7 @@
 
 依赖方向、调用者数量和纯转发都要求准确知道“谁引用了谁”。我们用 SCIP 索引获取这些事实：Rust 由 rust-analyzer 产出，TypeScript 由 scip-typescript 产出。两种语言格式相同，后续分析只写一套。
 
-首版暂缓机械依赖方向检查，但 Depth、造轮子等 Rule 仍需要引用关系和符号事实，所以保留 SCIP。
+机械依赖方向检查（`layer/forbidden-dependency`）直接使用这些引用；Depth、造轮子等 Rule 也需要引用关系和符号事实。
 
 ## Rejected alternatives
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Codebase } from "../domain/codebase.ts";
+import { inputDigest } from "../application/inputs.ts";
 import { RULES } from "./registry.ts";
 
 const empty: Codebase = {
@@ -25,11 +26,86 @@ test("every Rule is registered once with valid metadata", () => {
     assert.notEqual(meta.meaning, "");
     assert.notEqual(fingerprint, "");
   }
-  assert.ok(RULES.length >= 18);
+  assert.equal(RULES.length, 15);
 });
 
 test("every Rule computes targets on an empty codebase without throwing", () => {
   for (const { meta, check } of RULES) {
     assert.doesNotThrow(() => check.targets(empty), meta.id);
+  }
+});
+
+const text = "export interface Port {}\nexport function first() {\n  return 1;\n}\n// end\nexport class Real implements Port {}\n";
+const symbol = { file: "src/a/one.ts", signature: "sig", exported: true, test: false };
+const document = (path: string) => [{ path, text: "before" }];
+const full: Codebase = {
+  files: [
+    { path: "src/a/one.ts", language: "typescript", text, test: false },
+    { path: "src/a/two.ts", language: "typescript", text, test: false },
+    { path: "src/b/three.ts", language: "typescript", text: "first();\n", test: false },
+    ...["c", "d", "e", "f", "g", "h", "i"].map((name) => ({
+      path: `src/a/${name}.ts`, language: "typescript" as const, text: "", test: false,
+    })),
+  ],
+  symbols: [
+    { ...symbol, location: "src/a/one.ts#Port", name: "Port", kind: "interface", startLine: 1, endLine: 1 },
+    { ...symbol, location: "src/a/one.ts#first", name: "first", kind: "function", startLine: 1, endLine: 6 },
+  ],
+  references: [
+    { file: "src/a/one.ts", line: 6, target: "src/a/one.ts#Port", test: false },
+    { file: "src/b/three.ts", line: 1, target: "src/a/one.ts#first", test: false },
+  ],
+  packageImports: [],
+  clones: [
+    {
+      first: { file: "src/a/one.ts", startLine: 1, endLine: 6 },
+      second: { file: "src/a/two.ts", startLine: 1, endLine: 6 },
+    },
+  ],
+  conventions: document("CONTRIBUTING.md"),
+  glossaries: document("CONTEXT.md"),
+  decisions: document("docs/adr/1.md"),
+  manifests: document("package.json"),
+};
+
+const edited = (path: string): Codebase["files"] =>
+  full.files.map((file) => (file.path === path ? { ...file, text: file.text.replaceAll("first", "other") } : file));
+
+const mutations: Record<string, Partial<Codebase>> = {
+  "no references": { references: [] },
+  "a caller's line": { files: edited("src/b/three.ts") },
+  "the file itself": { files: edited("src/a/one.ts") },
+  "the other side of a clone": { files: edited("src/a/two.ts") },
+  "one more file": { files: [...full.files, { path: "src/c/new.ts", language: "typescript", text: "", test: false }] },
+  "a signature": { symbols: full.symbols.map((item) => ({ ...item, signature: "changed" })) },
+  "no clones": { clones: [] },
+  conventions: { conventions: [{ path: "CONTRIBUTING.md", text: "after" }] },
+  glossaries: { glossaries: [{ path: "CONTEXT.md", text: "after" }] },
+  decisions: { decisions: [{ path: "docs/adr/1.md", text: "after" }] },
+  manifests: { manifests: [{ path: "package.json", text: "after" }] },
+};
+
+test("whatever changes a prompt also changes the cache key", () => {
+  for (const { meta, check } of RULES) {
+    if (check.kind !== "llm") continue;
+    const targets = check.targets(full);
+    assert.ok(targets.length > 0, `${meta.id} has no target to test`);
+    for (const [name, mutation] of Object.entries(mutations)) {
+      const mutated = { ...full, ...mutation };
+      for (const target of targets) {
+        const [before, after] = [full, mutated].map((codebase) => ({
+          prompt: check.prompt(target, { codebase, documents: [], rule: meta, options: {} }),
+          key: inputDigest(check.inputs(target, codebase), codebase),
+        }));
+        if (before?.prompt !== after?.prompt) assert.notEqual(before?.key, after?.key, `${meta.id} ${target.location}: ${name}`);
+      }
+    }
+  }
+});
+
+test("rules about layers and terms have nothing to check where none are documented", () => {
+  const undocumented = { ...full, conventions: [], glossaries: [], decisions: [] };
+  for (const id of ["layer/misplaced", "layer/mixed-roles", "naming/synonym", "naming/missing-term"]) {
+    assert.deepEqual(RULES.find(({ meta }) => meta.id === id)?.check.targets(undocumented), [], id);
   }
 });

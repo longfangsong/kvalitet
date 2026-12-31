@@ -4,6 +4,5 @@
 
 本类规则：
 
-- `depth/shallow`：接口几乎和实现一样复杂。
-- `depth/pass-through`：Module 只是把调用转给另一个 Module。
+- `depth/shallow`：Module 没有替使用者藏住什么，包括只做转发。
 - `depth/speculative-interface`：抽象接口只有一个实现。

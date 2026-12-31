@@ -95,4 +95,4 @@ _Avoid_: 重复代码（那只是其中一种）
 - “规则”与“lint”日常可以混用，但领域里只说 **Rule**（需求与定义）和 **Check**（实现）；**Lint** 只是对产品形态的口语称呼。
 - 一次运行只有一种操作，全量或变更范围只是范围参数；不再有 Inventory 与 Change review 两个领域概念。与上一次结果对照是报告层的能力。
 - 不再使用 Review unit 这个词，改为 **Check** 声明的 **Scope**。
-- Layer map 在当前设计中暂不存在。
+- 不使用 Layer map 这个词；各层的路径与允许的依赖是 `layer/forbidden-dependency` 的配置。

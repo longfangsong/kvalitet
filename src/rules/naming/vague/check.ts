@@ -1,19 +1,18 @@
 import { directoryTree, fileEvidence } from "../../../application/evidence.ts";
 import type { Codebase } from "../../../domain/codebase.ts";
-import { directoriesOf } from "../../../domain/codebase.ts";
 import { defineRule } from "../../define.ts";
 import { withChange } from "../../prompts.ts";
-import { allFiles, documentInputs, fileInputsFor, filesUnder, rootTarget } from "../../targets.ts";
+import { allFiles, directoryNames, documentInputs, fileInputsFor } from "../../targets.ts";
 import type { InputRef, LlmCheck, Target } from "../../types.ts";
 
 const check: LlmCheck = {
   kind: "llm",
   targets: (codebase: Codebase): Target[] => [
     ...allFiles(codebase, { test: true }),
-    ...([...directoriesOf(codebase.files)].some(([directory]) => directory !== "./") ? [rootTarget()] : []),
+    ...directoryNames(codebase),
   ],
   inputs: (target: Target, codebase: Codebase): InputRef[] => [
-    ...fileInputsFor(target.location === "./" ? filesUnder(codebase, "./") : [target.location]),
+    ...(target.location === "./" ? [{ kind: "tree" } as const] : fileInputsFor([target.location])),
     ...documentInputs(codebase),
   ],
   prompt: (target, ctx) =>

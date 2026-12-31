@@ -62,8 +62,8 @@ export function codeOf(codebase: Codebase, location: Location): string {
 }
 
 /** Lines elsewhere that use a symbol, enough to see how callers rely on it. */
-export function usesOf(codebase: Codebase, location: Location, limit = 40): string {
-  const uses = codebase.references.filter(({ target, test }) => target === location && !test);
+export function usesOf(codebase: Codebase, location: Location, options: { test?: boolean } = {}, limit = 40): string {
+  const uses = codebase.references.filter(({ target, test }) => target === location && (options.test === true || !test));
   const lines = [...new Set(uses.map(({ file, line }) => `${file}:${line}`))];
   const shown = lines.slice(0, limit).map((place) => {
     const [file = "", line = "1"] = place.split(":");
@@ -151,7 +151,7 @@ export function directoryTree(codebase: Codebase): string {
     .join("\n");
 }
 
-/** The repository's files and symbols, grouped by directory, with package imports. */
+/** The repository's files and symbols, grouped by directory. */
 export function repositoryOverview(codebase: Codebase): string {
   const directories = directoriesOf(codebase.files);
   const symbolsIn = Map.groupBy(codebase.symbols.filter(({ test }) => !test), (symbol) => symbol.file);
@@ -163,15 +163,7 @@ export function repositoryOverview(codebase: Codebase): string {
     });
     return `### ${directory}\n${listed.join("\n") || "（没有直接文件）"}`;
   });
-  const imports = codebase.packageImports
-    .map(({ file, line, package: name }) => `${file}:${line} 使用 ${name}`)
-    .slice(0, 100);
-  return [
-    "## 目录与文件",
-    parts.join("\n\n"),
-    "## 外部包使用",
-    imports.join("\n") || "（没有）",
-  ].join("\n\n");
+  return ["## 目录与文件", ...parts].join("\n\n");
 }
 
 function childEvidence(codebase: Codebase, child: Location): string {

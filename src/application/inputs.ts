@@ -1,5 +1,6 @@
-import { linesOf, type Codebase, type Location } from "../domain/codebase.ts";
+import { linesOf, type Codebase, type LineRange, type Location } from "../domain/codebase.ts";
 import { digest } from "../domain/fingerprint.ts";
+import { withinScope } from "../domain/scope.ts";
 import type { InputRef } from "../rules/types.ts";
 
 /** One digest over everything a Check declared its result depends on. */
@@ -22,26 +23,35 @@ function describe(ref: InputRef, codebase: Codebase): string {
       if (symbol === undefined) return `symbol ${ref.location} missing`;
       const file = codebase.files.find((candidate) => candidate.path === symbol.file);
       const text = file === undefined ? "" : linesOf(file.text, symbol.startLine, symbol.endLine);
-      return `symbol ${ref.location} ${digest(text)}`;
+      return `symbol ${ref.location} ${digest(`${symbol.signature}\n${text}`)}`;
     }
     case "references": {
       const uses = codebase.references
-        .filter(({ target }) => target === ref.location)
-        .map(({ file, line, target }) => `${file}:${line}:${target}`)
+        .filter(({ target }) => withinScope(target, ref.location))
+        .map(({ file, line, target }) => `${file}:${line}:${target} ${textAt(codebase, { file, startLine: line, endLine: line })}`)
         .sort();
       return `references ${ref.location} ${digest(uses.join("\n"))}`;
     }
+    case "dependencies": {
+      const uses = codebase.references
+        .filter(({ file }) => file === ref.path)
+        .map(({ line, target, test }) => `${line}:${target}:${test}`)
+        .sort();
+      return `dependencies ${ref.path} ${digest(uses.join("\n"))}`;
+    }
+    case "tree": {
+      const paths = codebase.files.filter(({ test }) => !test).map(({ path }) => path).sort();
+      return `tree ${digest(paths.join("\n"))}`;
+    }
     case "signatures": {
       const signatures = codebase.symbols
-        .filter(({ test }) => !test)
+        .filter(({ location, test }) => !test && withinScope(location, ref.within ?? "./"))
         .map(({ location, signature }) => `${location} ${signature}`)
         .sort();
-      return `signatures ${digest(signatures.join("\n"))}`;
+      return `signatures ${ref.within ?? "./"} ${digest(signatures.join("\n"))}`;
     }
     case "clones":
-      return `clones ${digest(codebase.clones.map(cloneText).join("\n"))}`;
-    case "package-imports":
-      return `package-imports ${digest(codebase.packageImports.map(({ file, line, package: name }) => `${file}:${line}:${name}`).join("\n"))}`;
+      return `clones ${digest(codebase.clones.map((clone) => cloneText(codebase, clone)).join("\n"))}`;
     case "glossaries":
       return `glossaries ${digest(codebase.glossaries.map(({ path, text }) => `${path}\n${text}`).join("\n"))}`;
     case "manifests":
@@ -53,11 +63,15 @@ function allDocuments(codebase: Codebase): Codebase["conventions"] {
   return [...codebase.conventions, ...codebase.glossaries, ...codebase.decisions, ...codebase.manifests];
 }
 
-function cloneText({ first, second }: Codebase["clones"][number]): string {
-  return `${range(first)}|${range(second)}`;
+function cloneText(codebase: Codebase, { first, second }: Codebase["clones"][number]): string {
+  return [first, second].map((side) => `${range(side)} ${textAt(codebase, side)}`).join("|");
 }
 
-function range({ file, startLine, endLine }: { file: string; startLine: number; endLine: number }): string {
+function textAt(codebase: Codebase, { file, startLine, endLine }: LineRange): string {
+  return linesOf(codebase.files.find(({ path }) => path === file)?.text ?? "", startLine, endLine);
+}
+
+function range({ file, startLine, endLine }: LineRange): string {
   return `${file}:${startLine}-${endLine}`;
 }
 

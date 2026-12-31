@@ -55,3 +55,13 @@ export function mergeFindings<T extends Finding>(findings: readonly T[]): T[] {
   }
   return [...merged.values()];
 }
+
+/** Writes a pair the same way round whichever side it was seen from, so that both sightings are one finding. */
+export function asOrderedPair(finding: Finding, fingerprint: (location: Location) => string | undefined): Finding {
+  const { location, target } = finding;
+  if (target === undefined || location <= target) return finding;
+  const other = fingerprint(target);
+  if (other === undefined) return finding;
+  // The lines are of the place it was seen from.
+  return { ...finding, location: target, target: location, lines: [], fingerprint: other };
+}

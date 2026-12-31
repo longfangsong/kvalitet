@@ -58,3 +58,26 @@ test("single accepts candidates inside the target scope and drops those outside"
   assert.deepEqual(result.accepted.map(({ candidate }) => candidate.location), ["src/a.ts"]);
   assert.deepEqual(result.accepted[0]?.confirmation, { kind: "single" });
 });
+
+test("a rule about another place or a concept gets it as the finding's target, and drops answers without it", async () => {
+  const answering = (targets: (string | undefined)[]): Reviewer =>
+    ({
+      ask: async (question: string) => {
+        assert.match(question, /每条还必须有 target/);
+        return {
+          candidates: targets.map((other) => ({
+            location: "src/a.ts", target: other, lines: [], problem: "问题", cost: "代价", fix: "修复",
+          })),
+        };
+      },
+    }) as unknown as Reviewer;
+  const pair = await confirm(
+    { kind: "single" }, answering(["src/b.ts", undefined, "src/a.ts"]), "规则", target, rule, false, "other-place",
+  );
+  assert.deepEqual(pair.accepted.map(({ candidate }) => candidate.target), ["src/b.ts"]);
+
+  const concept = await confirm(
+    { kind: "single" }, answering(["订单"]), "规则", { location: "./" }, rule, false, "concept",
+  );
+  assert.deepEqual(concept.accepted.map(({ candidate }) => [candidate.location, candidate.target]), [["./", "订单"]]);
+});

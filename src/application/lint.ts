@@ -1,10 +1,11 @@
 import { realpathSync } from "node:fs";
 import path from "node:path";
+import { ZodError } from "zod";
 import type { Change } from "../domain/change.ts";
-import { isDirectory, overlaps, type Codebase, type Document, type Location } from "../domain/codebase.ts";
+import { fileOf, isDirectory, overlaps, type Codebase, type Document, type Location } from "../domain/codebase.ts";
 import { DEFAULT_NOMINATE_VOTE, type ConfirmationSpec } from "../domain/confirmation.ts";
 import { isExempt, type Exemption } from "../domain/exemption.ts";
-import { mergeFindings, type Finding } from "../domain/finding.ts";
+import { asOrderedPair, identityOf, mergeFindings, type Finding } from "../domain/finding.ts";
 import { digest, fingerprintOf } from "../domain/fingerprint.ts";
 import { compareWithPrevious, openFindings, type Gap, type Report } from "../domain/report.ts";
 import type { RuleId, RuleMeta } from "../domain/rule.ts";
@@ -118,7 +119,7 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
       try {
         options = module.check.options.parse(options);
       } catch (error) {
-        gaps.push({ rule: module.meta.id, scope: "./", reason: `配置有误：${(error as Error).message}` });
+        gaps.push({ rule: module.meta.id, scope: "./", reason: `配置有误：${optionsProblem(error)}` });
         continue;
       }
     }
@@ -193,7 +194,8 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
     if (check.kind === "program") {
       try {
         const raw = await check.program(target, ctx);
-        const produced = raw.flatMap((candidate) => toFinding(candidate, meta, target, input.codebase, { kind: "program" }, gaps));
+        const relevant = input.change === undefined ? raw : raw.filter((candidate) => isIntroduced(candidate, input.change));
+        const produced = relevant.flatMap((candidate) => toFinding(candidate, meta, target, input.codebase, { kind: "program" }, gaps));
         findings.push(...produced);
         cache.set(key, produced);
         checked.push({ rule: meta.id, scope: target.location });
@@ -218,6 +220,7 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
         target,
         meta,
         input.change !== undefined,
+        check.subject,
       );
       if (result.failure !== undefined) {
         gaps.push({ rule: meta.id, scope: target.location, reason: result.failure, mayRetry: true });
@@ -254,7 +257,13 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
   }
 
   const exemptions = input.exemptions ?? [];
-  const kept = mergeFindings(confirmed).filter((finding) => {
+  const pairRules = new Set(
+    modules.filter(({ check }) => check.kind === "llm" && check.subject === "other-place").map(({ meta }) => meta.id),
+  );
+  const paired = confirmed.map((finding) =>
+    pairRules.has(finding.rule) ? asOrderedPair(finding, (location) => pairSide(location, input)) : finding,
+  );
+  const kept = mergeFindings(paired).filter((finding) => {
     const exempt = isExempt(exemptions, finding, finding.fingerprint);
     if (exempt) exemptedCandidates.push(finding);
     return !exempt;
@@ -278,10 +287,19 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
   );
 
   const groupingModel = globalModel !== "" ? globalModel : (active.find((entry) => entry.model !== "")?.model ?? "");
-  let rootCauses: Report["rootCauses"] = [];
-  if (groupingModel !== "" && sorted.length >= 2) {
+  const rootCauses: Report["rootCauses"] = [];
+  for (const { module, options } of active) {
+    if (module.check.kind !== "program" || module.check.overview === undefined) continue;
+    const own = sorted.filter(({ rule }) => rule === module.meta.id);
+    const overview = module.check.overview(own, { codebase: input.codebase, documents, rule: module.meta, options });
+    rootCauses.push(...overview.rootCauses);
+    gaps.push(...overview.gaps);
+  }
+  const grouped = new Set(rootCauses.flatMap(({ findings: members }) => members));
+  const ungrouped = sorted.filter((finding) => !grouped.has(identityOf(finding)));
+  if (groupingModel !== "" && ungrouped.length >= 2) {
     try {
-      rootCauses = await groupByRootCause(reviewerFor(groupingModel, globalThinking), sorted);
+      rootCauses.push(...(await groupByRootCause(reviewerFor(groupingModel, globalThinking), ungrouped)));
     } catch (error) {
       notices.push(`没能按根因分组：${(error as Error).message}`);
     }
@@ -302,6 +320,24 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
     gaps,
     notices,
   };
+}
+
+function optionsProblem(error: unknown): string {
+  return error instanceof ZodError ? error.issues.map(({ message }) => message).join("；") : (error as Error).message;
+}
+
+/** A program sees the whole target; only what sits on changed lines comes from the change. */
+function isIntroduced({ location, lines }: CheckCandidate, change: Change | undefined): boolean {
+  const file = fileOf(location);
+  const changed = change?.lines.get(file);
+  return change?.moved?.has(file) === true || lines.length === 0 || lines.some((line) => changed?.has(line) === true);
+}
+
+/** The fingerprint of the other side of a pair; undefined when the finding must stay where it was seen. */
+function pairSide(location: Location, { codebase, change }: LintCodebaseInput): string | undefined {
+  // In a change the finding belongs to the touched side, unless both were touched.
+  if (change !== undefined && !isTouched({ location }, codebase, change)) return undefined;
+  return fingerprintOf(codebase, location);
 }
 
 function toFinding(

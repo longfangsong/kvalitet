@@ -1,19 +1,16 @@
-import { fileEvidence } from "../../../application/evidence.ts";
+import { codeOf, usesOf } from "../../../application/evidence.ts";
 import type { Codebase } from "../../../domain/codebase.ts";
 import { defineRule } from "../../define.ts";
 import { withChange } from "../../prompts.ts";
-import { allFiles, documentInputs, fileInputsFor } from "../../targets.ts";
+import { documentInputs, namedSymbols, symbolInputs } from "../../targets.ts";
 import type { InputRef, LlmCheck, Target } from "../../types.ts";
 
 const check: LlmCheck = {
   kind: "llm",
-  targets: (codebase: Codebase): Target[] => allFiles(codebase, { test: true }),
-  inputs: (target: Target, codebase: Codebase): InputRef[] => [
-    ...fileInputsFor([target.location]),
-    ...documentInputs(codebase),
-  ],
+  targets: (codebase: Codebase): Target[] => namedSymbols(codebase, { exported: true, test: false }),
+  inputs: (target: Target, codebase: Codebase): InputRef[] => [...symbolInputs(target), ...documentInputs(codebase)],
   prompt: (target, ctx) =>
-    withChange(ctx, target.location, [fileEvidence(ctx.codebase, target.location, { uses: true })]),
+    withChange(ctx, target.location, [codeOf(ctx.codebase, target.location), usesOf(ctx.codebase, target.location)]),
 };
 
 export default defineRule("naming", check, import.meta.url);

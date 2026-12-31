@@ -27,7 +27,7 @@ src/
   rules/         规则本身，按类别组织
     naming/
       README.md
-      public-contract/
+      misleading/
         rule.md
         check.ts
         check.test.ts
@@ -48,11 +48,11 @@ src/
 
 ```md
 ---
-id: naming/public-contract
+id: naming/misleading
 severity: must-fix
 ---
 
-导出/公有的函数、类型、接口和 trait，名字必须与实现或契约相符……
+导出/公有的函数、方法、类型、类、接口和 trait，名字必须与实现或契约相符……
 
 什么不算：……
 ```
@@ -84,6 +84,7 @@ export type Check<Options = unknown> =
       targets(codebase: Codebase): Target[];
       inputs(target: Target, codebase: Codebase): InputRef[];
       program(target: Target, ctx: CheckContext): Candidate[] | Promise<Candidate[]>;
+      overview?(findings: Finding[], ctx: CheckContext): { rootCauses: RootCause[]; gaps: Gap[] };
     }
   | {
       kind: "llm";
@@ -91,14 +92,17 @@ export type Check<Options = unknown> =
       targets(codebase: Codebase): Target[];
       inputs(target: Target, codebase: Codebase): InputRef[];
       prompt(target: Target, ctx: CheckContext): string;
+      subject?: "other-place" | "concept";
       confirmation?: ConfirmationSpec;
     };
 ```
 
 - 程序判定不经过确认，直接产出 Finding。
+- `overview` 在该 Rule 的全部 Finding 出来之后调用一次，用来汇总单条看不出的根因，以及列出没能判定的范围。
+- `subject` 表示仅凭位置不足以确定 Finding 的身份：`other-place` 是与另一处成对，一对只算一条；`concept` 是全库范围内的一个概念。
 - LLM 判定由 `prompt` 给出问题，由 `confirmation` 决定候选是否成立；默认策略是“多次提名 + 投票”。
 - `targets` 和 `inputs` 由 Check 自己声明，中央调度不认识任何具体 Rule。
-- 变更模式下，engine 只保留被改动触及的目标：文件看改动行是否在文件内，符号看是否与改动行重叠，目录看是否有改动文件在其下，全库目标看是否有任何改动。
+- 变更模式下，engine 只保留被改动触及的目标：文件看改动行是否在文件内，符号看是否与改动行重叠，目录看是否有改动文件在其下，全库目标看是否有任何改动。程序判定的结果再按行过滤，只留下落在改动行上的；被移动的文件整个算作改动。
 - Check 产出的位置必须落在 `targets` 声明的范围内；否则丢弃并记为 Gap。
 
 ### 类别文档
@@ -134,6 +138,7 @@ export type Check<Options = unknown> =
   - 模型与 thinking 设置
   - Check 通过 `inputs` 声明的输入指纹
 - `inputs` 可以指向文件、符号、文档、manifest、全库签名等；由 Check 声明，engine 负责计算指纹。
+- `registry.test.ts` 逐条核对：改动任何一种事实，只要提示词变了，缓存键就必须变。
 - 缓存命中时结果必须与重新计算一致；Check 漏声明输入造成的错误结果由测试兜底。
 - 缓存存储在状态目录；`--fresh` 忽略缓存与断点，但默认不删除旧报告。
 
@@ -161,7 +166,7 @@ export type Check<Options = unknown> =
   "model": "provider/model",
   "thinking": "high",
   "rules": {
-    "naming/public-contract": {
+    "naming/misleading": {
       "enabled": true,
       "model": "provider/model",
       "confirmation": { "kind": "nominate-vote", "nominations": 4, "votes": 3, "needed": 2 },
@@ -182,6 +187,24 @@ export type Check<Options = unknown> =
 
 级别属于 `rule.md`，不能在配置中修改。
 
+### 声明层间依赖
+
+`layer/forbidden-dependency` 默认采用领域驱动设计的分层：`domain` 只用自己，`infra` 可用 `domain`，`application` 可用两者。只有仓库里存在与 `application/` 或 `infra/` 并列的 `domain/` 时才套用，否则记为 Gap，不要求未分层的项目改用它。
+
+约定不同的仓库在 `options` 里声明各层，声明后完全取代默认值：
+
+```json
+{
+  "layers": [
+    { "name": "domain", "paths": ["src/domain/"] },
+    { "name": "infra", "paths": ["src/infra/"], "mayUse": ["domain"] },
+    { "name": "application", "paths": ["src/application/"], "mayUse": ["domain", "infra"] }
+  ]
+}
+```
+
+路径可以是目录或文件，匹配最长的生效；`mayUse` 不传递。
+
 ## Finding、身份与对照
 
 - **Finding 身份** = Rule ID + 位置；位置只到文件、符号或目录，不含行号。
@@ -201,6 +224,6 @@ export type Check<Options = unknown> =
 ## 目前状态与暂缓
 
 - 引擎、配置、缓存、确认、报告和 CLI 已实现。
-- 18 条 Rule 已写入 `src/rules/`；`layer/forbidden-dependency` 随 Layer map 和机械依赖方向检查一起暂缓。
+- 15 条 Rule 已写入 `src/rules/`，其中 `layer/forbidden-dependency` 和 `naming/repeated-path` 由程序判定。
 - 每条由 LLM 判断的 Rule 在 `evals/samples/` 里的写坏样本与 `planted.json` 尚未补齐。
 - 已用小型样例仓库做过真实模型冒烟测试。
