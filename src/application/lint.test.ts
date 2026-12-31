@@ -144,3 +144,28 @@ test("reports disabled rules and unknown configured rules", async () => {
   assert.match(report.notices.join("\n"), /未知的 Rule/);
   assert.match(report.gaps.map(({ reason }) => reason).join("\n"), /已停用/);
 });
+
+test("asks no model when told so, even for a rule with its own model", async () => {
+  const llm: RuleModule = {
+    meta,
+    fingerprint: "fp",
+    check: {
+      kind: "llm",
+      targets: (base) => base.files.map((file) => ({ location: file.path })),
+      inputs: () => [],
+      prompt: () => assert.fail("no question should be put together"),
+    },
+  };
+  const report = await lintCodebase({
+    root: "/repo",
+    commit: "abc",
+    codebase: codebase(["src/a.ts"]),
+    workDir: mkdtempSync(path.join(tmpdir(), "kvalitet-lint-")),
+    rules: [llm],
+    model: "provider/global",
+    noLlm: true,
+    config: { rules: { [meta.id]: { enabled: true, model: "provider/own" } } },
+  });
+  assert.equal(report.model, "");
+  assert.deepEqual(report.gaps.map(({ reason }) => reason), ["本次不使用模型，需要判断的 Rule 没有查"]);
+});

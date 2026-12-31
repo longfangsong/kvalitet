@@ -181,9 +181,12 @@ export type Check<Options = unknown> =
 仓库外状态目录（默认 `~/.local/state/kvalitet/<repo-id>/`）：
 
 - `reports/`：JSON 与 Markdown 报告及历史
-- `cache/`：每个 (Rule, 目标) 的缓存结果
-- `checkpoints/`：LLM 审阅断点，用于中断后续跑
-- `labels/`：标注结果
+- `work/`：库的工作目录，`--fresh` 会清空它
+  - `cache/`：每个 (Rule, 目标) 的缓存结果
+  - `checkpoints/`：LLM 审阅断点，用于中断后续跑
+  - `base/`：变更模式下导出的基准代码
+  - 索引与相近代码的中间文件
+- `labels.json`：标注结果
 
 级别属于 `rule.md`，不能在配置中修改。
 

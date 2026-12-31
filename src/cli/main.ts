@@ -49,7 +49,7 @@ async function check(argv: readonly string[]): Promise<void> {
 
   const previous = readReport(path.join(stateDir, "reports", "latest.json"));
   const change = options.since === undefined ? undefined : await readChange(root, options.since);
-  const model = options.noLlm ? "" : (options.model ?? config?.model);
+  const model = options.model ?? config?.model;
 
   const report = await lint({
     root,
@@ -57,6 +57,7 @@ async function check(argv: readonly string[]): Promise<void> {
     config,
     exemptions,
     previous,
+    noLlm: options.noLlm,
     ...(model === undefined ? {} : { model }),
     ...(change === undefined ? {} : { change }),
     onProgress: ({ done, total }) => {

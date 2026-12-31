@@ -34,6 +34,8 @@ export type LintInput = {
   /** The report to compare with. */
   previous?: Report | undefined;
   model?: string | undefined;
+  /** Asks no model at all, whatever the configuration says; Rules that need one become gaps. */
+  noLlm?: boolean | undefined;
   thinking?: string | undefined;
   concurrency?: number | undefined;
   timeoutMs?: number | undefined;
@@ -71,7 +73,7 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
   const checkpoints = new Checkpoints(path.join(input.workDir, "checkpoints"));
   const documents = allDocuments(input.codebase);
 
-  const globalModel = input.model ?? config.model ?? "";
+  const globalModel = input.noLlm === true ? "" : (input.model ?? config.model ?? "");
   const globalThinking = input.thinking ?? config.thinking ?? "high";
   const concurrency = input.concurrency ?? config.concurrency ?? 4;
   const timeoutMs = input.timeoutMs ?? 10 * 60_000;
@@ -122,6 +124,10 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
         gaps.push({ rule: module.meta.id, scope: "./", reason: `配置有误：${optionsProblem(error)}` });
         continue;
       }
+    }
+    if (module.check.kind === "llm" && input.noLlm === true) {
+      gaps.push({ rule: module.meta.id, scope: "./", reason: "本次不使用模型，需要判断的 Rule 没有查" });
+      continue;
     }
     const model = ruleConfig.model ?? globalModel;
     if (module.check.kind === "llm" && model === "") {
