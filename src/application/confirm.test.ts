@@ -30,7 +30,7 @@ test("nominate-vote merges nominations and accepts a candidate with enough votes
   assert.equal(result.failure, undefined);
   assert.equal(result.accepted.length, 1);
   assert.equal(result.accepted[0]?.candidate.rule, rule.id);
-  assert.deepEqual(result.accepted[0]?.confirmation, { kind: "nominate-vote", votes: { for: 3, of: 3 } });
+  assert.deepEqual(result.accepted[0]?.confirmation, { kind: "nominate-vote", votes: { for: 2, of: 2 } }, "the third vote could change nothing");
 });
 
 test("nominate-vote rejects after enough no votes", async () => {

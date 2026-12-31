@@ -110,7 +110,7 @@ async function voteOn(
   const question = voteQuestion(baseQuestion, candidate, target, isOfChange);
   const votes: boolean[] = [];
   let failure: string | undefined;
-  for (let turn = 0; turn < spec.votes && verdictOn(votes, spec.votes, spec.needed) !== "rejected"; turn += 1) {
+  for (let turn = 0; turn < spec.votes && verdictOn(votes, spec.votes, spec.needed) === "undecided"; turn += 1) {
     try {
       const answer = await reviewer.ask(question, `vote ${turn}`, VoteAnswer);
       votes.push(answer.holds && !answer.fixIsHarmful);
