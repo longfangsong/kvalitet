@@ -3,6 +3,8 @@ import type { Codebase, Document, Location } from "../domain/codebase.ts";
 import type { Change } from "../domain/change.ts";
 import type { ConfirmationSpec } from "../domain/confirmation.ts";
 import type { Candidate } from "../domain/finding.ts";
+import type { Finding } from "../domain/finding.ts";
+import type { Gap, RootCause } from "../domain/report.ts";
 import type { RuleMeta } from "../domain/rule.ts";
 
 /** A place a Check examines. */
@@ -16,10 +18,15 @@ export type InputRef =
   | { kind: "file"; path: string }
   | { kind: "document"; path: string }
   | { kind: "symbol"; location: Location }
+  /** Every use of the location or of anything inside it, with the text of the using line. */
   | { kind: "references"; location: Location }
-  | { kind: "signatures" }
+  /** What the code in one file uses. */
+  | { kind: "dependencies"; path: string }
+  /** The paths of all production files. */
+  | { kind: "tree" }
+  /** Signatures of production symbols, of the whole codebase unless limited. An inferred one can change with other files. */
+  | { kind: "signatures"; within?: Location | undefined }
   | { kind: "clones" }
-  | { kind: "package-imports" }
   | { kind: "glossaries" }
   | { kind: "manifests" };
 
@@ -50,12 +57,21 @@ type BaseCheck<Options> = {
 export type ProgramCheck<Options = unknown> = BaseCheck<Options> & {
   kind: "program";
   program(target: Target, ctx: CheckContext<Options>): CheckCandidate[] | Promise<CheckCandidate[]>;
+  /** What only shows when all of this Rule's findings are seen together. */
+  overview?(findings: readonly Finding[], ctx: CheckContext<Options>): { rootCauses: RootCause[]; gaps: Gap[] };
 };
+
+/**
+ * What a finding is about besides its location, when the location alone does not identify it:
+ * another place it pairs with (the pair is one finding, whichever side it is seen from), or a concept.
+ */
+export type Subject = "other-place" | "concept";
 
 export type LlmCheck<Options = unknown> = BaseCheck<Options> & {
   kind: "llm";
   /** The question shown to the model for one target. */
   prompt(target: Target, ctx: CheckContext<Options>): string;
+  subject?: Subject | undefined;
   /** Default confirmation when the repository configuration does not choose one. */
   confirmation?: ConfirmationSpec | undefined;
 };

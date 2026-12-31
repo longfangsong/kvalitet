@@ -1,5 +1,5 @@
-import { directoriesOf, isEntryFile, linesOf, type Codebase, type CodeSymbol, type Location } from "../domain/codebase.ts";
-import type { Target } from "./types.ts";
+import { directoriesOf, fileOf, isEntryFile, linesOf, type Codebase, type CodeSymbol, type Location } from "../domain/codebase.ts";
+import type { InputRef, Target } from "./types.ts";
 
 export const NAMED_KINDS = new Set(["function", "method", "type", "class", "interface"]);
 
@@ -56,25 +56,24 @@ export function isTestCase(symbol: CodeSymbol, codebase: Codebase): boolean {
   return /#\[(\w+::)*test\b/.test(linesOf(text, symbol.startLine, symbol.endLine));
 }
 
-export function symbolsOfKind(codebase: Codebase, kinds: ReadonlySet<string>): Target[] {
-  return codebase.symbols
-    .filter((symbol) => !symbol.test && kinds.has(symbol.kind))
-    .map((symbol) => ({ location: symbol.location }));
-}
-
 export function rootTarget(): Target {
   return { location: "./" };
 }
 
-export function fileOfLocation(location: Location): string {
-  const hash = location.indexOf("#");
-  return hash === -1 ? location : location.slice(0, hash);
+/** One target for the names of all directories, when there are any. */
+export function directoryNames(codebase: Codebase): Target[] {
+  return [...directoriesOf(codebase.files).keys()].some((directory) => directory !== "./") ? [rootTarget()] : [];
 }
 
-export function documentInputs(codebase: Codebase, options: { glossary?: boolean } = {}): import("./types.ts").InputRef[] {
+/** Whether anything could say how this codebase is layered; without that, rules about layers do not apply. */
+export function isDocumented({ conventions, decisions }: Codebase): boolean {
+  return conventions.length > 0 || decisions.length > 0;
+}
+
+export function documentInputs(codebase: Codebase): InputRef[] {
   const documents = [
     ...codebase.conventions,
-    ...(options.glossary === false ? [] : codebase.glossaries),
+    ...codebase.glossaries,
     ...codebase.decisions,
   ];
   return documents.map(({ path }) => ({ kind: "document", path }));
@@ -86,18 +85,13 @@ export function filesUnder(codebase: Codebase, directory: Location): string[] {
     .map(({ path }) => path);
 }
 
-export function fileInputsFor(paths: readonly string[]): import("./types.ts").InputRef[] {
+export function fileInputsFor(paths: readonly string[]): InputRef[] {
   return paths.map((path) => ({ kind: "file", path }));
 }
 
-export function referenceInputsFor(codebase: Codebase, locations: readonly Location[]): import("./types.ts").InputRef[] {
-  const targets = new Set<Location>(locations);
-  for (const symbol of codebase.symbols) {
-    if (locations.some((location) => symbol.file === location || symbol.location.startsWith(`${location}#`) || symbol.location === location)) {
-      targets.add(symbol.location);
-    }
-  }
-  return [...targets].map((location) => ({ kind: "references", location }));
+/** One symbol with everything its evidence shows: the file around it and who uses it. */
+export function symbolInputs({ location }: Target): InputRef[] {
+  return [...fileInputsFor([fileOf(location)]), { kind: "symbol", location }, { kind: "references", location }];
 }
 
 export function filesWithSymbols(codebase: Codebase): Target[] {

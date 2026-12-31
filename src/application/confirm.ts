@@ -1,9 +1,9 @@
 import { z } from "zod";
-import type { Candidate, ConfirmationInfo } from "../domain/finding.ts";
+import { mergeCandidates, type Candidate, type ConfirmationInfo } from "../domain/finding.ts";
 import { tally, verdictOn, type ConfirmationSpec } from "../domain/confirmation.ts";
 import type { RuleMeta } from "../domain/rule.ts";
 import { withinScope } from "../domain/scope.ts";
-import type { Target } from "../rules/types.ts";
+import type { Subject, Target } from "../rules/types.ts";
 import type { Reviewer } from "./llm/reviewer.ts";
 
 export type Accepted = { candidate: Candidate; confirmation: ConfirmationInfo };
@@ -16,6 +16,7 @@ export type ConfirmationResult = {
 
 const CandidateAnswer = z.object({
   location: z.string(),
+  target: z.string().nullish().catch(undefined),
   lines: z.array(z.number()).catch([]),
   problem: z.string(),
   cost: z.string(),
@@ -40,10 +41,11 @@ export async function confirm(
   target: Target,
   rule: RuleMeta,
   isOfChange: boolean,
+  subject?: Subject,
 ): Promise<ConfirmationResult> {
   return spec.kind === "single"
-    ? confirmSingle(reviewer, baseQuestion, target, rule, isOfChange)
-    : confirmNominateVote(spec, reviewer, baseQuestion, target, rule, isOfChange);
+    ? confirmSingle(reviewer, baseQuestion, target, rule, isOfChange, subject)
+    : confirmNominateVote(spec, reviewer, baseQuestion, target, rule, isOfChange, subject);
 }
 
 async function confirmSingle(
@@ -52,10 +54,11 @@ async function confirmSingle(
   target: Target,
   rule: RuleMeta,
   isOfChange: boolean,
+  subject?: Subject,
 ): Promise<ConfirmationResult> {
   try {
-    const answer = await reviewer.ask(nominationQuestion(baseQuestion, target, isOfChange), "single", NominationAnswer);
-    return { accepted: acceptedFrom(answer.candidates, rule, target, { kind: "single" }) };
+    const answer = await reviewer.ask(nominationQuestion(baseQuestion, target, isOfChange, subject), "single", NominationAnswer);
+    return { accepted: acceptedFrom(answer.candidates, rule, target, { kind: "single" }, subject) };
   } catch (error) {
     return { accepted: [], failure: (error as Error).message };
   }
@@ -68,14 +71,15 @@ async function confirmNominateVote(
   target: Target,
   rule: RuleMeta,
   isOfChange: boolean,
+  subject?: Subject,
 ): Promise<ConfirmationResult> {
-  const question = nominationQuestion(baseQuestion, target, isOfChange);
+  const question = nominationQuestion(baseQuestion, target, isOfChange, subject);
   const turns = await Promise.allSettled(
     Array.from({ length: spec.nominations }, (_, turn) => reviewer.ask(question, `nomination ${turn}`, NominationAnswer)),
   );
   const raw = turns.flatMap((turn) => (turn.status === "fulfilled" ? turn.value.candidates : []));
   const failed = turns.filter((turn) => turn.status === "rejected");
-  const candidates = mergeCandidates(acceptedFrom(raw, rule, target, { kind: "single" }).map(({ candidate }) => candidate));
+  const candidates = mergeCandidates(acceptedFrom(raw, rule, target, { kind: "single" }, subject).map(({ candidate }) => candidate));
   const accepted: Accepted[] = [];
   let failure = failed.length === 0 ? undefined : `${spec.nominations} 次提名有 ${failed.length} 次失败：${(failed[0]?.reason as Error).message}`;
 
@@ -123,12 +127,19 @@ function acceptedFrom(
   rule: RuleMeta,
   target: Target,
   confirmation: ConfirmationInfo,
+  subject: Subject | undefined,
 ): Accepted[] {
   return raw.flatMap((item) => {
-    if (!withinScope(item.location, target.location)) return [];
+    // A concept has no single place; pinning it to the target keeps its identity stable.
+    const location = subject === "concept" ? target.location : item.location;
+    if (!withinScope(location, target.location)) return [];
+    const about = item.target?.trim() ?? "";
+    // Without it the finding could not be told apart, and the Rule demands it.
+    if (subject !== undefined && (about === "" || about === location)) return [];
     const candidate: Candidate = {
       rule: rule.id,
-      location: item.location,
+      location,
+      ...(subject === undefined ? {} : { target: about }),
       lines: item.lines,
       problem: item.problem,
       cost: item.cost,
@@ -139,18 +150,12 @@ function acceptedFrom(
   });
 }
 
-function mergeCandidates(candidates: readonly Candidate[]): Candidate[] {
-  const merged = new Map<string, Candidate>();
-  for (const candidate of candidates) {
-    const key = `${candidate.rule} ${candidate.location}`;
-    const same = merged.get(key);
-    const lines = [...new Set([...(same?.lines ?? []), ...candidate.lines])].sort((a, b) => a - b);
-    merged.set(key, { ...(same ?? candidate), lines });
-  }
-  return [...merged.values()];
-}
+const SUBJECT_ASKED: Record<Subject, string> = {
+  "other-place": "每条还必须有 target：与它重复的另一处的位置，写法与 location 相同。",
+  concept: "每条还必须有 target：这个概念的名字。每个概念只提一条，location 写 `./`，在 problem 里写明它出现在哪些位置。",
+};
 
-function nominationQuestion(baseQuestion: string, target: Target, isOfChange: boolean): string {
+function nominationQuestion(baseQuestion: string, target: Target, isOfChange: boolean, subject: Subject | undefined): string {
   return [
     baseQuestion,
     [
@@ -158,8 +163,11 @@ function nominationQuestion(baseQuestion: string, target: Target, isOfChange: bo
       `只提出很可能有问题、值得改的地方。没有就给空数组，这很正常。`,
       ...(isOfChange ? ["只提出本次变更引入或加重的问题；变更之前就有的不要提。"] : []),
       `location 必须落在 \`${target.location}\` 之内：文件写 \`路径\`，符号写 \`路径#名字\`（方法是 \`路径#类型.方法\`）。`,
+      ...(subject === undefined ? [] : [SUBJECT_ASKED[subject]]),
       "修复方向不得引入另一类问题。",
-      '输出：{"candidates":[{"location":"位置","lines":[行号],"problem":"哪里违反了规则","cost":"不修的代价","fix":"修复方向","package":{"registry":"crates.io 或 npm","name":"包名"}}]}',
+      '输出：{"candidates":[{"location":"位置",' +
+        (subject === undefined ? "" : '"target":"见上",') +
+        '"lines":[行号],"problem":"哪里违反了规则","cost":"不修的代价","fix":"修复方向","package":{"registry":"crates.io 或 npm","name":"包名"}}]}',
       "package 只在规则要求推荐新依赖时给出。",
     ].join("\n"),
   ].join("\n\n");
@@ -170,6 +178,7 @@ function voteQuestion(baseQuestion: string, candidate: Candidate, target: Target
     baseQuestion,
     [
       "## 待判断的疑似问题",
+      ...(candidate.target === undefined ? [] : [`对象：${candidate.target}`]),
       `位置：${candidate.location}${candidate.lines.length > 0 ? `，第 ${candidate.lines.join("、")} 行` : ""}`,
       `问题：${candidate.problem}`,
       `代价：${candidate.cost}`,

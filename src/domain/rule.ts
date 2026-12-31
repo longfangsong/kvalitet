@@ -4,7 +4,7 @@ export type Severity = "must-fix" | "optional";
 
 export type Category = "layering" | "naming" | "reinvention" | "depth" | "concepts";
 
-/** A stable identifier for one Rule, such as `naming/public-contract`. */
+/** A stable identifier for one Rule, such as `naming/misleading`. */
 export type RuleId = string;
 
 /** The metadata a Rule carries, read from its `rule.md`. */

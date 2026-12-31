@@ -50,7 +50,7 @@ test("the prompt includes the rule, the code, and its uses", () => {
     { location: "src/a.ts#f" },
     { codebase: base, documents: [], rule: rule.meta, options: {} },
   );
-  assert.match(question, /naming\/public-contract/);
+  assert.match(question, /naming\/misleading/);
   assert.match(question, /export function f\(\)/);
   assert.match(question, /外部的使用处/);
 });

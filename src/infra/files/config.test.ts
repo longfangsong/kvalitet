@@ -13,7 +13,7 @@ test("reads a repository config with defaults", () => {
     JSON.stringify({
       model: "provider/model",
       rules: {
-        "naming/public-contract": {
+        "naming/misleading": {
           confirmation: { kind: "nominate-vote", nominations: 3, votes: 3, needed: 2 },
           options: { max: 3 },
         },
@@ -22,8 +22,8 @@ test("reads a repository config with defaults", () => {
   );
   const config = readConfig(file);
   assert.equal(config?.model, "provider/model");
-  assert.equal(config?.rules["naming/public-contract"]?.enabled, true);
-  assert.equal(config?.rules["naming/public-contract"]?.confirmation?.kind, "nominate-vote");
+  assert.equal(config?.rules["naming/misleading"]?.enabled, true);
+  assert.equal(config?.rules["naming/misleading"]?.confirmation?.kind, "nominate-vote");
 });
 
 test("returns undefined when the file is missing", () => {

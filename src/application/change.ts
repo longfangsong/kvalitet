@@ -8,5 +8,6 @@ export async function readChange(root: string, ref?: string): Promise<Change> {
   const before = await Promise.all(
     [...formerPaths].map(async ([present, former]) => [present, await textAt(root, base, former)] as const),
   );
-  return { base, lines, added, removed, before: new Map(before) };
+  const moved = new Set([...formerPaths].flatMap(([present, former]) => (present === former ? [] : [present])));
+  return { base, lines, added, removed, moved, before: new Map(before) };
 }
