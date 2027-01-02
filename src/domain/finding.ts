@@ -34,13 +34,14 @@ export function identityOf({ rule, location, target }: Pick<Candidate, "rule" | 
   return `${rule} ${location}${target === undefined ? "" : ` -> ${target}`}`;
 }
 
-/** One candidate per identity, keeping the first wording and every line. */
+/** One candidate per identity, keeping the first wording and every line. Nominations may differ in the case of a concept's name. */
 export function mergeCandidates<T extends Candidate>(candidates: readonly T[]): T[] {
   const merged = new Map<string, T>();
   for (const candidate of candidates) {
-    const same = merged.get(identityOf(candidate));
+    const identity = identityOf({ ...candidate, target: candidate.target?.toLowerCase() });
+    const same = merged.get(identity);
     const lines = [...new Set([...(same?.lines ?? []), ...candidate.lines])].sort((a, b) => a - b);
-    merged.set(identityOf(candidate), { ...(same ?? candidate), lines });
+    merged.set(identity, { ...(same ?? candidate), lines });
   }
   return [...merged.values()];
 }

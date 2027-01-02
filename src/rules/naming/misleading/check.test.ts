@@ -32,25 +32,24 @@ function codebase(symbols: CodeSymbol[]): Codebase {
   };
 }
 
-test("targets are exported named symbols that are not tests", () => {
+test("targets are the exported named symbols of each file that are not tests", () => {
   const base = codebase([
     symbol({ location: "src/a.ts#f" }),
     symbol({ location: "src/a.ts#Hidden", name: "Hidden", exported: false }),
     symbol({ location: "src/a.ts#CONST", name: "CONST", kind: "constant" }),
     symbol({ location: "src/a.ts#tested", name: "tested", test: true }),
   ]);
-  assert.deepEqual(rule.check.targets(base), [{ location: "src/a.ts#f" }]);
+  assert.deepEqual(rule.check.targets(base), [{ location: "src/a.ts", symbols: ["src/a.ts#f"] }]);
 });
 
-test("the prompt includes the rule, the code, and its uses", () => {
+test("the prompt includes the rule, the code, and its uses, for a file or one symbol", () => {
   const base = codebase([symbol({})]);
   assert.equal(rule.check.kind, "llm");
   if (rule.check.kind !== "llm") return;
-  const question = rule.check.prompt(
-    { location: "src/a.ts#f" },
-    { codebase: base, documents: [], rule: rule.meta, options: {} },
-  );
-  assert.match(question, /naming\/misleading/);
-  assert.match(question, /export function f\(\)/);
-  assert.match(question, /外部的使用处/);
+  for (const target of [{ location: "src/a.ts", symbols: ["src/a.ts#f"] }, { location: "src/a.ts#f" }]) {
+    const question = rule.check.prompt(target, { codebase: base, documents: [], rule: rule.meta, options: {} });
+    assert.match(question, /naming\/misleading/);
+    assert.match(question, /export function f\(\)/);
+    assert.match(question, /外部的使用处/);
+  }
 });

@@ -61,6 +61,23 @@ export function fileOf(location: Location): string {
   return hash === -1 ? location : location.slice(0, hash);
 }
 
+/**
+ * The symbol a loosely written location means: a model may leave out the type of a method (`a.rs#run` for `a.rs#Client.run`).
+ * Anything that is not exactly one symbol stays as it was written.
+ */
+export function resolveLocation({ symbols }: Codebase, location: Location): Location {
+  const written = location.trim();
+  const file = fileOf(written);
+  if (file === written || symbols.some((symbol) => symbol.location === written)) return written;
+  const name = written.slice(file.length + 1).replaceAll("::", ".");
+  const meant = new Set(
+    symbols
+      .filter((symbol) => symbol.file === file && (symbol.location === `${file}#${name}` || symbol.location.endsWith(`.${name}`)))
+      .map((symbol) => symbol.location),
+  );
+  return meant.size === 1 ? ([...meant][0] ?? written) : written;
+}
+
 export function isDirectory(location: Location): boolean {
   return location.endsWith("/");
 }
