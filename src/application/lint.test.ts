@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -242,4 +242,52 @@ test("checks targets side by side within the limit, and reports them in the plan
   });
   assert.equal(most, 3);
   assert.deepEqual(report.gaps.map(({ scope }) => scope), files);
+});
+
+test("the first question about a file is answered before any other about it is asked", async (t) => {
+  const bin = mkdtempSync(path.join(tmpdir(), "kvalitet-fake-pi-"));
+  const log = path.join(bin, "log");
+  const answer = JSON.stringify({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: '{"candidates":[]}' }] } });
+  writeFileSync(
+    path.join(bin, "pi"),
+    `#!/usr/bin/env node
+const { appendFileSync, readFileSync } = require("node:fs");
+const asked = readFileSync(0, "utf8").split("\\n")[0];
+appendFileSync(${JSON.stringify(log)}, "ask " + asked + "\\n");
+setTimeout(() => { appendFileSync(${JSON.stringify(log)}, "done " + asked + "\\n"); console.log(${JSON.stringify(answer)}); }, 50);
+`,
+    { mode: 0o755 },
+  );
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${before}`;
+  t.after(() => {
+    process.env.PATH = before;
+  });
+  const asking = (id: string): RuleModule => ({
+    meta: { ...meta, id },
+    fingerprint: id,
+    check: {
+      kind: "llm",
+      targets: (base) => base.files.map((file) => ({ location: file.path })),
+      inputs: () => [],
+      prompt: ({ location }) => `${location} ${id}`,
+    },
+  });
+  const files = ["src/a.ts", "src/b.ts"];
+  const report = await lintCodebase({
+    root: bin,
+    commit: "abc",
+    codebase: codebase(files),
+    workDir: mkdtempSync(path.join(tmpdir(), "kvalitet-lint-")),
+    rules: [asking("naming/one"), asking("naming/two")],
+    model: "provider/model",
+    concurrency: 4,
+  });
+  assert.deepEqual(report.gaps, []);
+  const lines = readFileSync(log, "utf8").trim().split("\n");
+  assert.equal(lines.length, 2 * files.length * 2 * 4);
+  for (const file of files) {
+    const mine = lines.filter((line) => line.includes(file));
+    assert.deepEqual(mine.slice(0, 2), [`ask ${file} naming/one`, `done ${file} naming/one`], file);
+  }
 });

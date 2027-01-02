@@ -23,19 +23,14 @@ export function numbered(text: string, first: number): string {
 }
 
 /** Repository documents shown to the model as context for one Rule. */
-export function documentsBlock(documents: readonly Document[]): string {
-  if (documents.length === 0) return "## 仓库文档\n（没有）";
-  return ["## 仓库文档", ...documents.map(({ path, text }) => `<document path="${path}">\n${text}\n</document>`),].join("\n\n");
+export function documentsBlock(documents: readonly Document[], title = "仓库文档"): string {
+  if (documents.length === 0) return `## ${title}\n（没有）`;
+  return [`## ${title}`, ...documents.map(({ path, text }) => `<document path="${path}">\n${text}\n</document>`),].join("\n\n");
 }
 
 /** Conventions, glossaries and decisions, leaving out dependency manifests. */
-export function backgroundDocuments(codebase: Codebase, options: { glossary?: boolean } = {}): string {
-  const documents = [
-    ...codebase.conventions,
-    ...(options.glossary === false ? [] : codebase.glossaries),
-    ...codebase.decisions,
-  ];
-  return documentsBlock(documents);
+export function backgroundDocuments(codebase: Codebase): string {
+  return documentsBlock([...codebase.conventions, ...codebase.glossaries, ...codebase.decisions]);
 }
 
 /** The full code of one symbol, or a file, with line numbers. */
@@ -66,7 +61,10 @@ export function usesOf(codebase: Codebase, location: Location, options: { test?:
   return `## 外部的使用处（共 ${lines.length} 行${lines.length > shown.length ? `，只列出 ${shown.length} 行` : ""}）\n${shown.join("\n") || "（没有）"}`;
 }
 
-/** What a file contains: numbered text, symbols, and optionally who uses them. */
+/**
+ * What a file contains: numbered text, symbols, and optionally who uses them. Whatever only some Rules want
+ * comes last, so that questions about one file start the same and a model server can reuse what it has read.
+ */
 export function fileEvidence(
   codebase: Codebase,
   path: string,
@@ -76,11 +74,11 @@ export function fileEvidence(
   const symbols = codebase.symbols.filter((symbol) => symbol.file === path && symbol.kind !== "constant");
   const terms = options.avoidedTerms === true ? termsOf(codebase.glossaries) : [];
   const entries = symbols.map((symbol) => {
-    const line = `- ${symbol.location}（${symbol.kind}，第 ${symbol.startLine} 行${symbol.test ? "，测试" : ""}${symbol.exported ? "，导出" : ""}）`;
-    if (terms.length === 0) return line;
-    const words = avoidedWordsIn(symbol.name, terms);
-    const hints = words.map(({ word, term }) => `含有“${word}”，术语表在“${term}”下要避免它`);
-    return hints.length > 0 ? `${line} 线索：${hints.join("；")}` : line;
+    return `- ${symbol.location}（${symbol.kind}，第 ${symbol.startLine} 行${symbol.test ? "，测试" : ""}${symbol.exported ? "，导出" : ""}）`;
+  });
+  const hints = symbols.flatMap(({ location, name }) => {
+    const words = avoidedWordsIn(name, terms).map(({ word, term }) => `含有“${word}”，术语表在“${term}”下要避免它`);
+    return words.length > 0 ? [`- ${location}：${words.join("；")}`] : [];
   });
   return [
     `## 文件 ${path}`,
@@ -88,16 +86,17 @@ export function fileEvidence(
     "## 其中的符号",
     entries.join("\n") || "（没有）",
     ...(options.uses === true ? [usesByOthers(codebase, [path, ...symbols.map(({ location }) => location)])] : []),
+    ...(hints.length > 0 ? [`## 名字里的线索\n${hints.join("\n")}`] : []),
   ].join("\n\n");
 }
 
 const NO_CLONES = "（工具没有找到；写法不同但功能相同的，请对照全库签名）";
 
-/** Everything around one symbol: file head, full body, callers, clones and optionally all signatures. */
+/** Everything around one symbol: file head, full body, callers and optionally clones. */
 export function symbolEvidence(
   codebase: Codebase,
   location: Location,
-  options: { clones?: boolean; signatures?: boolean } = {},
+  options: { clones?: boolean } = {},
 ): string {
   const symbols = codebase.symbols.filter((symbol) => symbol.location === location);
   const file = codebase.files.find(({ path }) => path === fileOf(location));
@@ -116,7 +115,6 @@ export function symbolEvidence(
           clones.map((clone) => excerpt(codebase, clone)).join("\n\n") || NO_CLONES,
         ]
       : []),
-    ...(options.signatures === true ? [allSignatures(codebase)] : []),
   ].join("\n\n");
 }
 

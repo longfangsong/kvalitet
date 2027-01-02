@@ -87,6 +87,6 @@ export type Check<Options = unknown> = ProgramCheck<Options> | LlmCheck<Options>
 export type RuleModule = {
   meta: RuleMeta;
   check: Check;
-  /** Digest of `rule.md` and the Check implementation, for cache invalidation. */
+  /** Digest of `rule.md`, the Check implementation and the code that words the questions, for cache invalidation. */
   fingerprint: string;
 };

@@ -3,7 +3,7 @@ import path from "node:path";
 import pLimit from "p-limit";
 import { ZodError } from "zod";
 import type { Change } from "../domain/change.ts";
-import { fileOf, isDirectory, overlaps, type Codebase, type Document, type Location } from "../domain/codebase.ts";
+import { fileOf, isDirectory, overlaps, resolveLocation, type Codebase, type Document, type Location } from "../domain/codebase.ts";
 import { DEFAULT_NOMINATE_VOTE, type ConfirmationSpec } from "../domain/confirmation.ts";
 import { isExempt, type Exemption } from "../domain/exemption.ts";
 import { asOrderedPair, identityOf, mergeFindings, type Finding } from "../domain/finding.ts";
@@ -212,8 +212,9 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
         return { findings: [], checked: [], gaps };
       }
     }
-    const baseQuestion = (asked: Target): string =>
+    const question = (asked: Target): string =>
       [
+        check.prompt(asked, ctx),
         ...(input.change === undefined
           ? []
           : [
@@ -221,17 +222,15 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
                 baseDir === undefined ? "无法导出" : `在只读目录 \`${baseDir}\`，可以用工具查看`
               }。`,
             ]),
-        check.prompt(asked, ctx),
       ].join("\n\n");
-    const result = await confirm(
-      entry.confirmation ?? DEFAULT_NOMINATE_VOTE,
-      reviewerFor(model, thinking),
-      baseQuestion,
+    const result = await confirm(entry.confirmation ?? DEFAULT_NOMINATE_VOTE, reviewerFor(model, thinking), {
+      question,
       target,
-      meta,
-      input.change !== undefined,
-      check.subject,
-    );
+      rule: meta,
+      isOfChange: input.change !== undefined,
+      subject: check.subject,
+      resolve: (location) => resolveLocation(input.codebase, location),
+    });
     const produced = result.accepted.flatMap(({ candidate, confirmation }) =>
       toFinding(candidate, meta, target, input.codebase, confirmation, gaps),
     );
@@ -243,18 +242,27 @@ export async function lintCodebase(input: LintCodebaseInput): Promise<Report> {
     return { findings: produced, checked, gaps };
   };
 
-  // As many targets as model calls: enough to keep the calls busy, few enough that an interrupted run has finished targets.
+  const checkCounted = async (planned: (typeof targets)[number]): Promise<TargetResult> => {
+    const result = await checkTarget(planned);
+    doneTargets += 1;
+    input.onProgress?.({ stage: "checking", done: doneTargets, total: totalTargets });
+    return result;
+  };
+  // File by file, and the first question about a file ahead of the others: a model server that remembers what it has read
+  // then reads each file once, not again for every Rule. As many files as model calls keep those busy.
   const inProgress = pLimit(concurrency);
-  const results = await Promise.all(
-    targets.map((planned) =>
+  const places = Map.groupBy(targets, ({ target }) => fileOf(target.location));
+  const byTarget = new Map<(typeof targets)[number], TargetResult>();
+  await Promise.all(
+    [...places.values()].map((place) =>
       inProgress(async () => {
-        const result = await checkTarget(planned);
-        doneTargets += 1;
-        input.onProgress?.({ stage: "checking", done: doneTargets, total: totalTargets });
-        return result;
+        const first = place.find(({ module }) => module.check.kind === "llm");
+        if (first !== undefined) byTarget.set(first, await checkCounted(first));
+        await Promise.all(place.filter((planned) => planned !== first).map(async (planned) => byTarget.set(planned, await checkCounted(planned))));
       }),
     ),
   );
+  const results = targets.flatMap((planned) => byTarget.get(planned) ?? []);
   // In the planned order, so that a report does not depend on which answer came first.
   const findings = results.flatMap((result) => result.findings);
   const checked = results.flatMap((result) => result.checked);

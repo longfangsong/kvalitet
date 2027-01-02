@@ -119,3 +119,36 @@ test("rules about single symbols ask about each file once, naming every symbol",
     assert.deepEqual(targets, [{ location: "src/a/one.ts", symbols: names.map(({ location }) => location) }], id);
   }
 });
+
+test("rules about layers leave out code beside the layered part, unless no default layers are found", () => {
+  const at = (path: string) => ({ path, language: "typescript" as const, text, test: false });
+  const paths = ["src/domain/a.ts", "src/infra/b.ts", "src/main.ts", "packages/other/c.ts"];
+  const targetsOf = (id: string, files: string[]) =>
+    RULES.find(({ meta }) => meta.id === id)
+      ?.check.targets({
+        ...full,
+        files: files.map(at),
+        symbols: files.map((file) => ({ ...symbol, file, location: `${file}#f`, name: "f", kind: "function" as const, startLine: 1, endLine: 6 })),
+      })
+      .map(({ location }) => location);
+  for (const id of ["layer/misplaced", "layer/mixed-roles"]) {
+    assert.deepEqual(targetsOf(id, paths), paths.slice(0, 3), id);
+    assert.deepEqual(targetsOf(id, ["lib/a.ts", "web/b.ts"]), ["lib/a.ts", "web/b.ts"], id);
+  }
+});
+
+test("questions about one file start the same, so that a model server need not read it again", () => {
+  const ids = ["naming/vague", "naming/synonym", "naming/misleading", "layer/misplaced", "layer/mixed-roles", "depth/shallow", "reinvention/available"];
+  const shared = `<document path="docs/adr/1.md">\nbefore\n</document>\n\n## 文件 src/a/one.ts`;
+  const prompts = ids.map((id) => {
+    const found = RULES.find(({ meta }) => meta.id === id);
+    assert.ok(found?.check.kind === "llm", id);
+    const target = found.check.targets(full).find(({ location }) => location === "src/a/one.ts");
+    assert.ok(target, id);
+    return found.check.prompt(target, { codebase: full, documents: [], rule: found.meta, options: {} });
+  });
+  const end = (prompts[0]?.indexOf("## 规则") ?? 0) - 2;
+  const start = prompts[0]?.slice(0, end) ?? "";
+  assert.ok(start.includes(shared));
+  for (const [index, prompt] of prompts.entries()) assert.ok(prompt.startsWith(start), ids[index]);
+});

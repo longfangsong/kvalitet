@@ -4,13 +4,7 @@ import { identityOf } from "../../../domain/finding.ts";
 import { defineRule } from "../../define.ts";
 import { allFiles } from "../../targets.ts";
 import type { InputRef, ProgramCheck, Target } from "../../types.ts";
-
-const Layer = z.strictObject({
-  name: z.string().min(1, "层的 name 不能为空"),
-  /** Directories or files, relative to the root. The longest match decides. */
-  paths: z.array(z.string().min(1)).min(1, "每一层至少要有一个路径"),
-  mayUse: z.array(z.string()).default([]),
-});
+import { defaultLayers, Layer, layerOf } from "../layers.ts";
 
 const Options = z
   .strictObject({ layers: z.array(Layer).min(1, "options.layers 是空的").optional() })
@@ -27,14 +21,6 @@ const Options = z
   });
 
 type Options = z.infer<typeof Options>;
-type Layer = z.infer<typeof Layer>;
-
-/** Domain-driven layers, for a repository that has them and declares nothing else. */
-const DEFAULT_LAYERS = [
-  { name: "domain", directories: ["domain"], mayUse: [] },
-  { name: "infra", directories: ["infra", "infrastructure"], mayUse: ["domain"] },
-  { name: "application", directories: ["application"], mayUse: ["domain", "infra"] },
-];
 
 const WIDESPREAD_FILES = 3;
 const WIDESPREAD_SHARE = 0.5;
@@ -98,38 +84,6 @@ const check: ProgramCheck<Options> = {
     };
   },
 };
-
-/** The default layers where `domain/` sits beside another of them; one repository may hold several such places. */
-function defaultLayers(codebase: Codebase): Layer[] {
-  const directories = new Set<string>();
-  for (const { location } of allFiles(codebase)) {
-    for (let path = parentOf(location); path !== "./"; path = parentOf(path)) directories.add(path);
-  }
-  const inRoot = (root: string, names: readonly string[]): string[] =>
-    names.map((name) => `${root === "./" ? "" : root}${name}/`).filter((path) => directories.has(path));
-  const roots = ["./", ...directories].filter((root) =>
-    inRoot(root, ["domain"]).length > 0 && inRoot(root, ["application", "infra", "infrastructure"]).length > 0,
-  );
-  if (roots.length === 0) return [];
-  return DEFAULT_LAYERS.map(({ name, directories: names, mayUse }) => ({
-    name,
-    // Rust may keep the root of a module beside its directory.
-    paths: roots.flatMap((root) => inRoot(root, names)).flatMap((path) => [path, path.replace(/\/$/, ".rs")]),
-    mayUse,
-  }));
-}
-
-function layerOf(file: string, layers: readonly Layer[]): Layer | undefined {
-  let best: { layer: Layer; length: number } | undefined;
-  for (const layer of layers) {
-    for (const declared of layer.paths) {
-      const path = declared.replace(/^\.\//, "").replace(/\/$/, "");
-      const isInside = file === path || file.startsWith(`${path}/`);
-      if (isInside && path.length > (best?.length ?? -1)) best = { layer, length: path.length };
-    }
-  }
-  return best?.layer;
-}
 
 const rule = defineRule("layering", check, import.meta.url);
 export default rule;

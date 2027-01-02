@@ -12,13 +12,6 @@ import {
 import { fileOf, isDirectory, parentOf, type Location } from "../domain/codebase.ts";
 import type { CheckContext, Target } from "./types.ts";
 
-export function ruleAndBackground(ctx: CheckContext, options: { glossary?: boolean } = {}): string {
-  return [
-    `## 规则\n\`${ctx.rule.id}\`：${ctx.rule.meaning}`,
-    backgroundDocuments(ctx.codebase, options),
-  ].join("\n\n");
-}
-
 /** What the place looked like before the change, when this is a change-scoped run. */
 export function beforeChange(ctx: CheckContext, location: Location): string {
   const change = ctx.change;
@@ -39,8 +32,23 @@ export function beforeChange(ctx: CheckContext, location: Location): string {
   ].join("\n\n");
 }
 
-export function withChange(ctx: CheckContext, location: Location, parts: readonly string[]): string {
-  return [ruleAndBackground(ctx), ...(ctx.change === undefined ? [] : [beforeChange(ctx, location)]), ...parts].join("\n\n");
+/**
+ * One question, from what most questions share to what only this one has: the documents, `shared`, then the place, and the Rule last.
+ * A model server reads again only what follows the first difference, so the order decides how much that is.
+ */
+export function withChange(
+  ctx: CheckContext,
+  location: Location,
+  parts: readonly string[],
+  shared: readonly string[] = [],
+): string {
+  return [
+    backgroundDocuments(ctx.codebase),
+    ...shared,
+    ...parts,
+    ...(ctx.change === undefined ? [] : [beforeChange(ctx, location)]),
+    `## 规则\n\`${ctx.rule.id}\`：${ctx.rule.meaning}`,
+  ].join("\n\n");
 }
 
 /** The whole file when its symbols are asked about together, otherwise one symbol and its uses. */
@@ -62,10 +70,9 @@ export function replaceablePrompt(
 ): string {
   const code =
     symbols === undefined
-      ? [symbolEvidence(ctx.codebase, location, { clones: elsewhere, signatures: elsewhere })]
-      : [
-          fileEvidence(ctx.codebase, location, { uses: true }),
-          ...(elsewhere ? [fileClones(ctx.codebase, location), allSignatures(ctx.codebase)] : []),
-        ];
-  return withChange(ctx, location, [...code, documentsBlock(ctx.codebase.manifests)]);
+      ? [symbolEvidence(ctx.codebase, location, { clones: elsewhere })]
+      : [fileEvidence(ctx.codebase, location, { uses: true }), ...(elsewhere ? [fileClones(ctx.codebase, location)] : [])];
+  // The signatures are long and the same for every file.
+  const shared = elsewhere ? [allSignatures(ctx.codebase)] : [];
+  return withChange(ctx, location, [...code, documentsBlock(ctx.codebase.manifests, "依赖清单")], shared);
 }
